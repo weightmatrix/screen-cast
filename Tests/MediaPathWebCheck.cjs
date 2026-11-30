@@ -18,7 +18,7 @@ assert.match(sandbox.connectionPath(new Map()),/等待实际路径统计/);
 console.log('PASS browser selected-pair evidence, private/public/relay/VPN paths, hidden addresses and USB uncertainty');
 const reportSandbox = {
   local: true, document: {visibilityState:'visible', addEventListener(){}},
-  performance: {now:()=>1000}, $: ()=>({}), mediaDescription:()=>'', describe:()=>''
+  performance: {now:()=>1000}, $: ()=>({}), mediaDescription:()=>'', viewingDiagnosis:()=>'已断开'
 };
 const reportSource=source.slice(source.indexOf('  let lastReport'),source.indexOf("  $('copy-diagnostics')?."));
 vm.runInNewContext(reportSource,reportSandbox);
@@ -30,6 +30,7 @@ const session={pc:{iceConnectionState:'disconnected',iceGatheringState:'complete
 reportSandbox.diagnostics(session);
 const report=vm.runInNewContext('lastReport',reportSandbox);
 assert.match(report,/ICE disconnected/);
+assert.match(report,/观看判断 已断开/);
 assert.match(report,/framesDecoded 180/);
 assert.match(report,/packetsLost 7/);
 assert.doesNotMatch(report,/169\.254|private-host|secret-session-id/);

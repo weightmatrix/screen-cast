@@ -28,10 +28,14 @@ const assert=require('node:assert/strict'),path=require('node:path');
       await page.goto('http://127.0.0.1:20319/#invite=61328407');
       if(mode==='meter-error')await page.evaluate(()=>{window.ToupingRoom.track=()=>{throw Error('Synthetic unavailable audio meter');};});
       await page.fill('#password','Fixture-only-71');await page.fill('#application','Synthetic video regression');await page.click('#start');
-      await page.waitForFunction(()=>window.fixturePeer?.connectionState==='connected',null,{timeout:20000});
+      try {
+        await page.waitForFunction(()=>window.fixturePeer?.connectionState==='connected',null,{timeout:20000});
+      } catch (error) {
+        throw new Error(await page.locator('#status').textContent(), {cause: error});
+      }
       if(mode==='autoplay-blocked') {
         await page.waitForFunction(()=>document.getElementById('diagnostics').textContent.includes('NotAllowedError'));
-        await page.evaluate(()=>{window.fixtureAllowPlay=true;});await page.click('#play');
+        await page.evaluate(()=>{window.fixtureAllowPlay=true;});await page.click('#resume-video');
       }
       await page.waitForFunction(()=>{
         const v=document.getElementById('video');return v.videoWidth>0 && !v.paused && v.currentTime>.5;
@@ -46,7 +50,17 @@ const assert=require('node:assert/strict'),path=require('node:path');
         return {width:video.videoWidth,height:video.videoHeight,decoded:inbound.framesDecoded,codec:stats.get(inbound.codecId).mimeType,colors,diagnostics:document.getElementById('diagnostics').textContent};
       });
       assert.equal(result.codec,'video/H264');assert.ok(result.decoded>0);assert.ok(result.width>=640);assert.ok(result.colors.every(rgb=>Math.max(...rgb)>180));
-      assert.match(result.diagnostics,/网页版本：96/);assert.match(result.diagnostics,/已收到画面/);assert.deepEqual(errors,[]);
+      assert.match(result.diagnostics,/网页版本：115/);assert.match(result.diagnostics,/已收到画面/);assert.deepEqual(errors,[]);
+      if (mode === 'normal') {
+        await page.evaluate(() => document.getElementById('video').pause());
+        await page.waitForFunction(() => !document.getElementById('resume-video').hidden);
+        await page.evaluate(async () => {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else document.dispatchEvent(new Event('fullscreenchange'));
+        });
+        await page.waitForFunction(() => !document.getElementById('video').paused);
+        assert.equal(await page.$eval('#resume-video', e => e.hidden), true);
+      }
       await page.click('#stop');assert.equal(await page.$eval('#play',e=>e.disabled),true);
       console.log(`PASS browser ${mode}: H264 ${result.width}x${result.height}, decoded=${result.decoded}, four visible color samples, disconnect cleanup`);
       await page.close();

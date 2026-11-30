@@ -93,7 +93,14 @@
     return `当前媒体路径：${route}\n本机接口：${network}\n传输协议：${protocol}\n实际媒体：${endpoint(local)} → ${endpoint(remote)}\n候选类型：${local.candidateType||'未知'} → ${remote.candidateType||'未知'}`;
   }
   let lastReport = '';
-  document.addEventListener('visibilitychange', () => { if (current && !current.closed) diagnostics(current); });
+  document.addEventListener('visibilitychange', () => {
+    if (!current || current.closed) return;
+    current.previousVideoSample = null;
+    current.stalledSamples = 0;
+    current.videoDiagnosis = '';
+    if (document.visibilityState === 'visible') resumeWatching();
+    diagnostics(current);
+  });
   function diagnostics(s) {
     const phase = s.closed?'已结束':s.picture?'已收到画面':s.connected?'媒体已连接':s.awaitingApproval?'等待审批':s.paired?'正在检查直连':'等待配对';
     const ice = s.pc.iceConnectionState;
@@ -104,13 +111,14 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 114', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 115', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
       '候选（本机/对端） ' + [s.localCandidates,s.remoteCandidates].map(c=>`IPv4=${c.v4||0}, IPv6=${c.v6||0}, mDNS=${c.mdns||0}`).join(' / '),
       'STUN 错误次数 ' + s.stunErrors + ' / 最近错误码 ' + (s.stunCode || '无'),
       '最近阶段 ' + s.reportHistory.map(x=>`+${x.seconds}s ${x.entry}`).join(' → ')];
+    lines.push('观看判断 ' + viewingDiagnosis(s));
     if (s.closed) lines.push('结束原因 ' + (s.safeEnd || '已断开'));
     if (s.safePath) {
       const p = s.safePath;
@@ -124,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：114\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：115\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 114\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 115\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -146,6 +154,51 @@
       } catch {}
     }
   });
+  function viewingDiagnosis(s) {
+    const video = $('video');
+    if (s.closed) return '已断开';
+    if (['failed','disconnected','closed'].includes(s.pc.connectionState)) return '媒体连接已中断';
+    if (!s.connected) return '等待媒体连接';
+    if (document.visibilityState === 'hidden') return '页面在后台';
+    if (video.error) return '播放器发生媒体错误';
+    if (video.paused && s.playError === 'NotAllowedError') return '浏览器需要点击继续播放';
+    if (s.stream?.getVideoTracks()[0]?.readyState === 'ended') return '视频轨道已结束';
+    if (!s.stream?.getVideoTracks().length) return '等待视频轨道';
+    if (video.paused) return '播放器已暂停';
+    return s.videoDiagnosis || '暂无法判断画面状态';
+  }
+  function assessVideo(s, inbound, presented) {
+    const previous = s.previousVideoSample;
+    const now = performance.now();
+    s.previousVideoSample = {inbound, presented, now};
+    const delta = (key) => {
+      const before = previous?.inbound?.[key], after = inbound?.[key];
+      return Number.isFinite(before) && Number.isFinite(after) && after >= before ? after-before : null;
+    };
+    if (!previous || !inbound || previous.inbound?.id !== inbound.id || now-previous.now > 6000 ||
+        document.visibilityState === 'hidden' || $('video').paused) {
+      s.stalledSamples = 0;
+      s.videoDiagnosis = '';
+      return;
+    }
+    const bytes = delta('bytesReceived'), decoded = delta('framesDecoded');
+    const displayed = Number.isFinite(presented) && Number.isFinite(previous.presented) &&
+      presented >= previous.presented ? presented-previous.presented : null;
+    const received = delta('packetsReceived'), lost = delta('packetsLost');
+    const stalled = bytes > 0 && (decoded === 0 || (decoded > 0 && displayed === 0));
+    s.stalledSamples = stalled ? (s.stalledSamples || 0)+1 : 0;
+    if (s.stalledSamples >= 2) {
+      s.videoDiagnosis = decoded === 0 ? '正在收包，视频解码暂未推进' : '视频正在解码，画面暂未更新';
+    } else if (lost >= 3 && received !== null && lost/(received+lost) >= 0.05) {
+      s.videoDiagnosis = '网络波动：近期视频包有丢失';
+    } else if (displayed > 0) {
+      s.videoDiagnosis = '画面正在更新';
+    } else if (bytes === 0) {
+      s.videoDiagnosis = '近期无新增视频数据，可能是静止画面';
+    } else {
+      s.videoDiagnosis = '';
+    }
+  }
   function mediaDescription(s) {
     const video=$('video'), track=s.stream?.getVideoTracks()[0], media=s.media;
     const value=key=>Number.isFinite(media?.[key])?media[key]:'未知';
@@ -156,7 +209,9 @@
     return video.videoWidth>0 && video.videoHeight>0 && video.readyState>=2 && (s.presented>0 || video.currentTime>0);
   }
   function mediaStatus(s) {
-    if(current!==s || s.closed || !s.connected) return;
+    if(current!==s || s.closed) return;
+    updateResumeButton(s);
+    if(!s.connected) {diagnostics(s);return;}
     const video=$('video');
     if(pictureReady(s)) {
       if(!s.picture) {s.picture=true;status('已连接 · 已收到画面');void maximize(true, s);}
@@ -171,15 +226,36 @@
     diagnostics(s);
   }
   function playVideo(s, manual=false) {
-    if(current!==s || s.closed || (!manual && s.picture)) return;
-    const video=$('video');
-    try {
-      Promise.resolve(video.play()).then(()=>{if(current!==s || s.closed)return;s.playError='';mediaStatus(s);},error=>{
-        if(current!==s || s.closed)return;
-        s.playError=['NotAllowedError','NotSupportedError','AbortError'].includes(error.name)?error.name:'播放失败';
-        status('已收到媒体轨道，请点击“播放画面”');diagnostics(s);
-      });
-    } catch(_) {s.playError='播放失败';diagnostics(s);}
+    if (current !== s || s.closed) return;
+    const video = $('video');
+    if (!video.srcObject || (!manual && (!video.paused || s.playPending))) return;
+    const attempt = {};
+    s.playPending = attempt;
+    const settle = error => {
+      if (current !== s || s.closed || s.playPending !== attempt) return;
+      s.playPending = null;
+      s.playError = error ? (['NotAllowedError','NotSupportedError','AbortError'].includes(error.name) ? error.name : '播放失败') : '';
+      mediaStatus(s);
+    };
+    try { Promise.resolve(video.play()).then(() => settle(), settle); }
+    catch (error) { settle(error); }
+  }
+  function updateResumeButton(s) {
+    const button = $('resume-video');
+    const video = $('video');
+    button.hidden = !s || s.closed || !s.stream?.getVideoTracks().length || !video.paused ||
+      ['failed','disconnected','closed'].includes(s.pc.connectionState);
+  }
+  function resumeWatching() {
+    const s = current;
+    if (!s || s.closed || !s.picture || document.visibilityState !== 'visible') return;
+    if (['failed','disconnected','closed'].includes(s.pc.connectionState)) return;
+    const now = performance.now();
+    if ($('video').paused && !s.playPending && now-(s.lastResumeAttempt ?? -Infinity) >= 2000) {
+      s.lastResumeAttempt = now;
+      playVideo(s);
+    }
+    mediaStatus(s);
   }
   async function sampleMedia(s) {
     if(current!==s || s.closed || !s.connected || s.statsBusy) return;
@@ -213,9 +289,12 @@
       const codec=inbound && stats.get(inbound.codecId);
       s.codec=codec && /^video\/(H264|VP8|VP9|AV1)$/i.test(codec.mimeType)?codec.mimeType:'';
       const quality=$('video').getVideoPlaybackQuality?.();
-      if(Number.isFinite(quality?.totalVideoFrames))s.presented=quality.totalVideoFrames;
+      const presented=Number.isFinite(quality?.totalVideoFrames) && Number.isFinite(quality?.droppedVideoFrames)
+        ? quality.totalVideoFrames-quality.droppedVideoFrames : null;
+      s.presented=presented;
+      assessVideo(s,inbound,presented);
       mediaStatus(s);
-    } catch(_) {if(current===s && !s.closed){s.statsError=true;mediaStatus(s);}}
+    } catch(_) {if(current===s && !s.closed){s.statsError=true;s.videoDiagnosis='';s.previousVideoSample=null;s.stalledSamples=0;mediaStatus(s);}}
     finally {s.statsBusy=false;}
   }
   function requestRelay(s) {
@@ -247,7 +326,7 @@
     s.closed = true; clearTimeout(s.timeout); clearTimeout(s.disconnected); clearTimeout(s.retry); clearInterval(s.clock); clearInterval(s.mediaClock);
     if (local && s.id) fetch('./leave', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:s.id}),keepalive:true}).catch(()=>{});
     s.abort.abort(); if(s.ws) s.ws.close(); diagnostics(s); s.pc.close();
-    if (current === s) { setPageFullscreen(false); current = null; $('video').srcObject = null; $('start').disabled=false; $('stop').disabled=true; $('play').disabled=true; status(text || '已断开'); }
+    if (current === s) { setPageFullscreen(false); current = null; updateResumeButton(null); $('video').srcObject = null; $('start').disabled=false; $('stop').disabled=true; $('play').disabled=true; status(text || '已断开'); }
   }
   function fail(s, error) { if (current === s && !s.closed) { console.warn('接收连接失败：', error.message); stop(s, error.message || '连接失败，请重试'); } }
   async function receive(s, packet) {
@@ -382,24 +461,33 @@
       try {window.ToupingRoom?.track(s,stream);} catch(_) {s.meterError=true;}
       event.track.addEventListener('unmute',()=>{playVideo(s);diagnostics(s);},{signal:s.abort.signal});
       event.track.addEventListener('ended',()=>diagnostics(s),{signal:s.abort.signal});
-      playVideo(s);diagnostics(s);
+      playVideo(s);mediaStatus(s);
     };
     for(const name of ['loadeddata','playing','resize','pause','waiting','error']) {
-      $('video').addEventListener(name,()=>{if(current===s && !s.closed)mediaStatus(s);},{signal:s.abort.signal});
+      $('video').addEventListener(name,()=>{
+        if (current !== s || s.closed) return;
+        if (name === 'playing') s.playError = '';
+        if (name === 'pause') {
+          s.previousVideoSample = null;
+          s.stalledSamples = 0;
+          s.videoDiagnosis = '';
+        }
+        mediaStatus(s);
+      },{signal:s.abort.signal});
     }
     s.mediaClock=setInterval(()=>sampleMedia(s),2000);
     s.pc.onicecandidate=event=>{if(event.candidate) try {tally(s.localCandidates,event.candidate.candidate); diagnostics(s); send(s,{type:'candidate',candidate:event.candidate.candidate,mid:event.candidate.sdpMid,line:event.candidate.sdpMLineIndex});} catch(error){fail(s,error);}};
     s.pc.onicecandidateerror=event=>{s.stunErrors++; s.stunCode=event.errorCode; if(current===s) diagnostics(s);};
     s.pc.onicegatheringstatechange=()=>{if(current===s) diagnostics(s);};
-    s.pc.oniceconnectionstatechange=()=>{if(current===s) diagnostics(s);};
+    s.pc.oniceconnectionstatechange=()=>{if(current===s) mediaStatus(s);};
     s.pc.onconnectionstatechange=()=>{
       if(current!==s || s.closed) return;
       const state=s.pc.connectionState;
       if(state==='connected') {
-        s.connected=true; s.connectedAt=performance.now(); report(s, 'connected'); clearTimeout(s.timeout); clearTimeout(s.disconnected); clearInterval(s.clock); diagnostics(s); status('已直连，等待首帧画面…'); sampleMedia(s); window.ToupingRoom?.ready(s);
+        s.connected=true; s.connectedAt=performance.now(); report(s, 'connected'); clearTimeout(s.timeout); clearTimeout(s.disconnected); clearInterval(s.clock); diagnostics(s); status(s.picture?'已连接 · 已收到画面':'已直连，等待首帧画面…');mediaStatus(s); sampleMedia(s); window.ToupingRoom?.ready(s);
         if(!local) { try {send(s,{type:'done'});} catch(error){fail(s,error);} }
-      } else if(state==='failed') requestRelay(s);
-      else if(state==='disconnected') {status('连接中断，正在等待网络恢复…'); s.disconnected=setTimeout(()=>fail(s,Error('连接已中断，请重新接收')),8000);}
+      } else if(state==='failed') {mediaStatus(s);requestRelay(s);}
+      else if(state==='disconnected') {mediaStatus(s);status('连接中断，正在等待网络恢复…'); s.disconnected=setTimeout(()=>fail(s,Error('连接已中断，请重新接收')),8000);}
     };
     s.deadline=Date.now()+340000;
     s.timeout=setTimeout(()=>fail(s,Error(s.paired?'获准接入后未能建立设备直连，请查看连接诊断':'连接或申请超时，请确认邀请链接、密码及投送者状态')),340000);
@@ -408,7 +496,8 @@
     try { if(local) await localJoin(s,code); else await publicJoin(s,code); } catch(error){fail(s,error);}
   });
   $('stop').onclick=()=>stop(current);
-  $('play').onclick=()=>{if(current)playVideo(current,true);};
+  $('play').onclick=$('resume-video').onclick=()=>{if(current)playVideo(current,true);};
+  controlText($('resume-video'),'继续播放');
   const syncSound=()=>{
     const video=$('video'), muted=video.muted || video.volume===0;
     for(const id of ['speaker-sound']) {controlText($(id),muted?'声音已关闭':'声音已开启');$(id).setAttribute('title',muted?t('开启声音'):t('关闭声音'));$(id).setAttribute('aria-pressed',String(!muted));$(id).setAttribute('data-active',String(!muted));}
@@ -416,7 +505,7 @@
   const toggleSound=()=>{
     const video=$('video');
     if(video.muted || video.volume===0) {video.muted=false;if(video.volume===0)video.volume=1;} else video.muted=true;
-    syncSound();if(!video.muted && video.srcObject)video.play().catch(()=>status('请点击“播放画面”开启声音'));
+    syncSound();if(!video.muted && current && video.srcObject)playVideo(current,true);
   };
   $('video').muted=readPreference('touping-speaker-muted','false')==='true';
   const rememberedVolume=Number(readPreference('touping-speaker-volume','1'));
@@ -430,7 +519,7 @@
   const maximize = async (automatic = false, session = current) => {
     const video = $('video');
     if (document.documentElement.classList.contains('watch-fullscreen')) {
-      if (!automatic) setPageFullscreen(false);
+      if (!automatic) {setPageFullscreen(false);resumeWatching();}
       return;
     }
     try {
@@ -442,8 +531,8 @@
         if (!automatic) video.webkitExitFullscreen();
         return;
       }
-      if (video.requestFullscreen) {
-        try { await video.requestFullscreen(); return; }
+      if ($('viewer').requestFullscreen) {
+        try { await $('viewer').requestFullscreen(); return; }
         catch (_) { /* Try the platform player before using the page viewport. */ }
       }
       if (video.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
@@ -453,8 +542,13 @@
   };
   $('fullscreen').onclick = () => maximize();
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') setPageFullscreen(false);
+    if (event.key === 'Escape' && document.documentElement.classList.contains('watch-fullscreen')) {
+      setPageFullscreen(false);
+      resumeWatching();
+    }
   });
+  document.addEventListener('fullscreenchange', () => {if (!document.fullscreenElement) resumeWatching();});
+  $('video').addEventListener('webkitendfullscreen', resumeWatching);
   // Keep a visible entry even when native media controls hide their route button.
   const castVideo=$('cast-video'), video=$('video');
   const syncCast=()=>{
