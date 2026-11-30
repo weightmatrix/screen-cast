@@ -302,6 +302,8 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
     @Published var encWidth: Int = 0
     @Published var encHeight: Int = 0
     var fps: Int { targetFPS }
+    private var captureDimension = 0
+    private var prefersMotion = false
     private var screenOrigin: CGPoint = .zero
 
     enum Phase: Equatable {
@@ -379,7 +381,7 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         }
         audioActive = true
         DiagLog.log("Stream", "start port \(port)")
-        server.configureNative(bitrate: bitrate, fps: targetFPS)
+        server.configureNative(bitrate: bitrate, fps: targetFPS, prefersMotion: prefersMotion)
         server.start()
         server.setInternetMatchingEnabled(internetMatchingEnabled)
         server.setInternetEnabled(internetEnabled)
@@ -531,7 +533,7 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         let targetW = Int(nativeW), targetH = Int(nativeH)
         let config = SCStreamConfiguration()
         // Preserve source detail without enlarging a small window to iPad resolution.
-        let scale = min(1, nativeW / Double(targetW), nativeH / Double(targetH))
+        let scale = captureDimension > 0 ? min(1, CGFloat(captureDimension) / max(nativeW, nativeH)) : 1
         config.width = max(2, Int(Double(targetW) * scale) / 2 * 2)
         config.height = max(2, Int(Double(targetH) * scale) / 2 * 2)
         config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(targetFPS))
@@ -553,7 +555,7 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         encWidth = config.width
         encHeight = config.height
         DiagLog.log("Stream", "restartCapture target \(targetW)x\(targetH) fps=\(targetFPS) port=\(port)")
-        server.configureNative(bitrate: bitrate, fps: targetFPS)
+        server.configureNative(bitrate: bitrate, fps: targetFPS, prefersMotion: prefersMotion)
         server.start()
         do {
             let s = SCStream(filter: f, configuration: config, delegate: self)
@@ -620,7 +622,12 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
     }
 
     /// Per-stream settings; existing TCP connections survive a capture restart.
-    func updateQuality(bitrate newBitrate: Int? = nil, fps newFPS: Int? = nil) {
+    func updateQuality(bitrate newBitrate: Int? = nil, fps newFPS: Int? = nil, dimension: Int? = nil, prefersMotion: Bool? = nil) {
+        if let prefersMotion { self.prefersMotion = prefersMotion }
+        if let dimension, dimension != captureDimension {
+            captureDimension = dimension
+            qualityRequiresRestart = true
+        }
         if let newBitrate { bitrate = min(100_000_000, max(8_000_000, newBitrate)) }
         if let newFPS, [30, 60].contains(newFPS), newFPS != targetFPS {
             targetFPS = newFPS
@@ -630,7 +637,7 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.qualityWorkItem = nil
-            self.server.configureNative(bitrate: self.bitrate, fps: self.targetFPS)
+            self.server.configureNative(bitrate: self.bitrate, fps: self.targetFPS, prefersMotion: self.prefersMotion)
             DiagLog.log("Quality", "apply port=\(self.port) bitrate=\(self.bitrate) fps=\(self.targetFPS)")
             if self.qualityRequiresRestart {
                 self.qualityRequiresRestart = false

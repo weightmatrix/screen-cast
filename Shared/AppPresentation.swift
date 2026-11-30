@@ -1,10 +1,57 @@
 import Foundation
 import SwiftUI
+import CoreImage.CIFilterBuiltins
 #if os(macOS)
 import AppKit
 #else
 import UIKit
 #endif
+
+enum CastQualityPreset: CaseIterable {
+    case detail, motion
+
+    var title: LocalizedStringKey { self == .detail ? "课件清晰" : "视频流畅" }
+    var prefersMotion: Bool { self == .motion }
+    var fps: Int { prefersMotion ? 60 : 30 }
+    var bitrate: Int { self == .detail ? 16_000_000 : 12_000_000 }
+    var macDimension: Int { self == .detail ? 0 : 1600 }
+    var broadcastDimension: Int { self == .detail ? 1920 : 1600 }
+}
+
+struct ReceiverQRCodeButton: View {
+    let route: String
+    let address: String
+    @State private var showing = false
+    private static let context = CIContext()
+
+    private var image: CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(address.utf8)
+        guard let output = filter.outputImage else { return nil }
+        return Self.context.createCGImage(output, from: output.extent)
+    }
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Image(systemName: "qrcode")
+        }
+        .accessibilityLabel("\(route)接收二维码")
+        .help("\(route)接收二维码")
+        .popover(isPresented: $showing) {
+            VStack(spacing: 12) {
+                Text("\(route)扫码接收").font(.headline)
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .interpolation(.none).resizable().scaledToFit()
+                        .frame(width: 224, height: 224)
+                        .padding(18).background(.white)
+                        .accessibilityLabel("\(route)观看地址二维码")
+                }
+                Text("连接密码请另行告知接收者").font(.caption)
+            }.padding()
+        }
+    }
+}
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system, simplified = "zh-Hans", traditional = "zh-Hant"

@@ -25,6 +25,7 @@ struct iPadSenderView: View {
     @State private var internetMatchingEnabled = true
     @State private var internetStatus = ""
     @State private var fps = 30
+    @State private var prefersMotion = false
     @State private var resolution = 1600
     @State private var loadedConfiguration = false
     @State private var resolutionStatus = ""
@@ -69,6 +70,17 @@ struct iPadSenderView: View {
                     Text("接收设备选择邀请编号连接。投屏包含屏幕上的所有可采集内容，请先关闭不想分享的信息。")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 16) {
+                        HStack {
+                            ForEach(CastQualityPreset.allCases, id: \.self) { preset in
+                                Button(preset.title) {
+                                    prefersMotion = preset.prefersMotion
+                                    bitrate = preset.bitrate
+                                    fps = preset.fps
+                                    resolution = preset.broadcastDimension
+                                    saveConfiguration()
+                                }.buttonStyle(.bordered)
+                            }
+                        }
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("码率").foregroundStyle(.secondary)
@@ -192,6 +204,7 @@ struct iPadSenderView: View {
             let storedBitrate = initial.bitrate
             bitrate = BroadcastSettings.clampedBitrate(storedBitrate)
             fps = initial.fps == 60 ? 60 : 30
+            prefersMotion = initial.prefersMotion
             resolution = BroadcastSettings.resolutionLimit(Int(storedResolution ?? "1600") ?? 1600)
             internetEnabled = initial.internetEnabled
             internetMatchingEnabled = initial.internetMode != "ipOnly"
@@ -233,7 +246,7 @@ struct iPadSenderView: View {
         let values: [(String, Any)] = [("broadcastPageAudio", pageAudio), ("broadcastMicAudio", micAudio),
             ("broadcastInternetMode", internetMatchingEnabled ? "both" : "ipOnly"),
             ("broadcastInternetEnabled", internetEnabled), ("broadcastPassword", connectionPassword),
-            ("broadcastBitrate", bitrate), ("broadcastFPS", fps), ("broadcastResolution", String(resolution)),
+            ("broadcastBitrate", bitrate), ("broadcastFPS", fps), ("broadcastPrefersMotion", prefersMotion), ("broadcastResolution", String(resolution)),
             ("broadcastScreenPixels", "\(Int(UIScreen.main.nativeBounds.width))x\(Int(UIScreen.main.nativeBounds.height))")]
         let fingerprint = values.map { "\($0.0)=\($0.0 == "broadcastPassword" ? AdmissionCredentials.verifier(password: connectionPassword, invitation: code) : String(describing: $0.1))" }.joined(separator: ";")
         guard fingerprint != queuedConfiguration else { return }
@@ -280,6 +293,7 @@ struct iPadSenderView: View {
         let code = BroadcastSettings.store.string(forKey: "broadcastCode")
         let bitrate = BroadcastSettings.store.integer(forKey: "broadcastBitrate")
         let fps = BroadcastSettings.store.integer(forKey: "broadcastFPS")
+        let prefersMotion = BroadcastSettings.store.bool(forKey: "broadcastPrefersMotion")
         let resolution = BroadcastSettings.store.string(forKey: "broadcastResolution")
         let internetEnabled = BroadcastSettings.store.bool(forKey: "broadcastInternetEnabled", default: true)
         let internetMode = BroadcastSettings.store.string(forKey: "broadcastInternetMode")
@@ -297,6 +311,7 @@ struct iPadSenderView: View {
             }
             Spacer()
             Button("复制") { UIPasteboard.general.string = value }.accessibilityLabel("复制\(title)网页接收地址")
+            ReceiverQRCodeButton(route: title, address: value)
         }
     }
 

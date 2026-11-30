@@ -31,9 +31,13 @@ import Foundation
         state = .failed; recovery.tick()
         precondition(recovery.isActive && recovery.hasReceivedMedia, "Failed recovery attempts must retain established-session history")
         state = .connected; recovery.tick()
+        let beforeOfflineHint = cancels
         recovery.networkChanged(online: false, signature: "offline")
-        now = 420; recovery.tick(); precondition(recovery.isActive)
-        now = 421; recovery.tick(); precondition(!recovery.isActive && exhausted == 1, "Offline deadline must stop")
+        precondition(cancels == beforeOfflineHint && state == .connected,
+                     "A network outage hint alone must not cancel an established peer")
+        state = .failed; recovery.tick()
+        now += 119; recovery.tick(); precondition(recovery.isActive)
+        now += 1; recovery.tick(); precondition(!recovery.isActive && exhausted == 1, "Offline deadline must stop")
         begin(); precondition(!recovery.hasReceivedMedia, "A new user intent must reset media history"); recovery.tick(); let previous = attempts
         recovery.stop(); state = .failed; now += 200; recovery.tick()
         recovery.networkChanged(online: true, signature: "cellular")

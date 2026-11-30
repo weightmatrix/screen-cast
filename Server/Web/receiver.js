@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 115', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 116', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：115\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：116\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 115\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 116\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -335,7 +335,7 @@
     if(packet.type === 'challenge') {
       if(!/^[a-f0-9]{32}$/.test(packet.nonce || '')) throw Error('无效连接验证');
       s.signalStage = '已收到验证挑战'; diagnostics(s);
-      send(s,{type:'apply',proof:ToupingAuth.proof(s.verifier,packet.nonce),application:s.application,nickname:window.ToupingRoom?.nickname?.()||$('nickname').value.trim().slice(0,32)||'访客'});
+      send(s,{type:'apply',proof:ToupingAuth.proof(s.verifier,packet.nonce),application:s.application,nickname:s.nickname});
     } else if(packet.type === 'waiting_approval') {
       status('接入申请已提交，等待投送者接受…');
       s.awaitingApproval = true;
@@ -423,7 +423,7 @@
   }
   async function localJoin(s, code) {
     const challenge=await fetch('./challenge',{cache:'no-store',signal:s.abort.signal}).then(response=>response.json());
-    const joined=await request('join',{code,challenge:challenge.id,proof:ToupingAuth.proof(s.verifier,challenge.nonce),application:s.application,nickname:window.ToupingRoom?.nickname?.()||$('nickname').value.trim().slice(0,32)||'访客'},s); s.id=joined.id;
+    const joined=await request('join',{code,challenge:challenge.id,proof:ToupingAuth.proof(s.verifier,challenge.nonce),application:s.application,nickname:s.nickname},s); s.id=joined.id;
     s.awaitingApproval=true; status('接入申请已提交，等待投送者接受…');
     while(current===s && !s.closed && !s.connected) {
       const batch=await request('poll',{id:s.id},s);
@@ -431,24 +431,31 @@
       if(!s.connected) await new Promise(resolve=>{s.retry=setTimeout(resolve,300);});
     }
   }
-  $('join').addEventListener('submit',async event=>{
-    event.preventDefault(); if(current) stop(current);
+  $('join').addEventListener('submit', event => {
+    event.preventDefault();
     const code=ToupingAuth.code($('code').value); if(!/^\d{6,36}$/.test(code)) return status('请输入6至36位数字匹配码');
     if(ToupingAuth.code($('code').value)!==profileCode)restoreProfile();
     rememberProfile();
     const password=$('password').value.normalize('NFC'), application=$('application').value.trim();
     if(Array.from(password).length<6 || Array.from(password).length>64 || /[\p{Cc}]/u.test(password)) return status('请填写6至64位连接密码');
     if(!application || Array.from(application).length>200 || new TextEncoder().encode(application).length>800) return status('请填写1至200字申请文字');
+    if (current) stop(current);
+    void connect({code, verifier:ToupingAuth.verifier(password,code), application,
+      nickname:window.ToupingRoom?.nickname?.()||$('nickname').value.trim().slice(0,32)||'访客'}, true);
+  });
+  async function connect(admission, allowRecovery) {
+    const {code, verifier, application, nickname} = admission;
     if(!window.RTCPeerConnection) return status('此浏览器不支持网页接收，请使用新版 Safari、Chrome 或 Edge');
     if(!local && !crypto.subtle) return status('请使用 HTTPS 地址及新版浏览器接收');
     let pc;
     try {pc=new RTCPeerConnection({iceServers:local?[]:[{urls:'stun:67.216.201.61:3478'},{urls:'stun:stun.cloudflare.com:3478'}]});}
     catch(_) {return status('浏览器无法建立直连，请检查网络权限或换用新版浏览器');}
     const counters=()=>({seen:new Set(),v4:0,v6:0,mdns:0});
-    const s={pc,verifier:ToupingAuth.verifier(password,code),application,paired:false,localCandidates:counters(),remoteCandidates:counters(),stunErrors:0,
+    const s={pc,verifier,application,nickname,paired:false,localCandidates:counters(),remoteCandidates:counters(),stunErrors:0,
       abort:new AbortController(),chain:Promise.resolve(),pending:[],ice:[],messages:0,bytes:0,received:0,closed:false,connected:false};
     window.ToupingRoom?.attach(s);
-    current=s; $('start').disabled=true; $('stop').disabled=false; status('正在连接发送端…');
+    current=s; $('start').disabled=true; $('stop').disabled=false;
+    status(allowRecovery?'正在连接发送端…':'网络中断，正在重新申请接收…');
     const stream=new MediaStream(); s.stream=stream;
     s.pc.createDataChannel('native-video-stats-v1',{negotiated:true,id:0,ordered:false,maxRetransmits:0});
     s.pc.ontrack=event=>{
@@ -484,17 +491,43 @@
       if(current!==s || s.closed) return;
       const state=s.pc.connectionState;
       if(state==='connected') {
-        s.connected=true; s.connectedAt=performance.now(); report(s, 'connected'); clearTimeout(s.timeout); clearTimeout(s.disconnected); clearInterval(s.clock); diagnostics(s); status(s.picture?'已连接 · 已收到画面':'已直连，等待首帧画面…');mediaStatus(s); sampleMedia(s); window.ToupingRoom?.ready(s);
-        if(!local) { try {send(s,{type:'done'});} catch(error){fail(s,error);} }
-      } else if(state==='failed') {mediaStatus(s);requestRelay(s);}
-      else if(state==='disconnected') {mediaStatus(s);status('连接中断，正在等待网络恢复…'); s.disconnected=setTimeout(()=>fail(s,Error('连接已中断，请重新接收')),8000);}
+        if (!s.connected) {
+          s.connected = true;
+          s.connectedAt = performance.now();
+          report(s, 'connected');
+          if (!local) { try {send(s,{type:'done'});} catch(error){fail(s,error);return;} }
+          window.ToupingRoom?.ready(s);
+        }
+        clearTimeout(s.timeout);
+        clearTimeout(s.disconnected);
+        s.disconnected = null;
+        clearInterval(s.clock);
+        status(s.picture?'已连接 · 已收到画面':'已直连，等待首帧画面…');
+        mediaStatus(s);
+        void sampleMedia(s);
+      } else if (state === 'failed' && !s.connected) {
+        requestRelay(s);
+      } else if (['failed','disconnected'].includes(state) && s.connected) {
+        mediaStatus(s);
+        if (s.disconnected != null) return;
+        status('连接中断，正在等待网络恢复…');
+        s.disconnected = setTimeout(() => {
+          if (current !== s || s.closed || s.pc.connectionState === 'connected') return;
+          if (allowRecovery && s.picture) {
+            stop(s, '网络中断，正在重新申请接收…');
+            void connect(admission, false);
+          } else {
+            fail(s,Error('连接已中断，请重新接收'));
+          }
+        }, 8000);
+      }
     };
     s.deadline=Date.now()+340000;
     s.timeout=setTimeout(()=>fail(s,Error(s.paired?'获准接入后未能建立设备直连，请查看连接诊断':'连接或申请超时，请确认邀请链接、密码及投送者状态')),340000);
     s.clock=setInterval(()=>{if(current===s && !s.closed && !s.connected) {status(`${s.relayEnabled?'正在连接服务器中转':s.relayFailed?'直连失败，等待SVIP中转授权':s.awaitingApproval?'等待投送者接受接入申请':s.paired?'配对成功，正在检查直连':'正在连接发送端'}（剩余${Math.max(0,Math.ceil((s.deadline-Date.now())/1000))}秒）`); diagnostics(s);}},1000);
     diagnostics(s);
     try { if(local) await localJoin(s,code); else await publicJoin(s,code); } catch(error){fail(s,error);}
-  });
+  }
   $('stop').onclick=()=>stop(current);
   $('play').onclick=$('resume-video').onclick=()=>{if(current)playVideo(current,true);};
   controlText($('resume-video'),'继续播放');

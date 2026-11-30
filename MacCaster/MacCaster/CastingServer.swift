@@ -73,6 +73,7 @@ final class CastingServer: ObservableObject {
     private var senderNickname: String?
     private var diagnosticValues: [String: PeerDiagnostic] = [:]
     private func watch(_ video: NativeVideoPeer, route: String) {
+        video.quality(bitrate: nativeBitrate, fps: nativeFPS, prefersMotion: nativePrefersMotion)
         video.senderNickname = senderNickname
         diagnosticValues[video.diagnosticID] = PeerDiagnostic(id: video.diagnosticID, device: "接收设备", route: "正在测试直连", localEndpoint: "—", remoteEndpoint: "—", rttMS: nil, source: route)
         video.onDiagnostic = { [weak self, weak video] value in
@@ -136,13 +137,14 @@ final class CastingServer: ObservableObject {
     private var internetConnections: Set<ObjectIdentifier> = []
     private var nativeBitrate = 100_000_000
     private var nativeFPS = 60
+    private var nativePrefersMotion = false
     private var nativeHost: NativeVideoHost?
-    func configureNative(bitrate: Int, fps: Int, dimension: Int = 0) {
-        nativeBitrate = bitrate; nativeFPS = fps
+    func configureNative(bitrate: Int, fps: Int, dimension: Int = 0, prefersMotion: Bool = false) {
+        nativeBitrate = bitrate; nativeFPS = fps; nativePrefersMotion = prefersMotion
         nativeSource.configure(fps: fps, dimension: dimension)
-        nativePeers.values.forEach { $0.quality(bitrate: bitrate, fps: fps) }
-        nativeHost?.videos.forEach { $0.quality(bitrate: bitrate, fps: fps) }
-        browserServer?.videos.forEach { $0.quality(bitrate: bitrate, fps: fps) }
+        nativePeers.values.forEach { $0.quality(bitrate: bitrate, fps: fps, prefersMotion: prefersMotion) }
+        nativeHost?.videos.forEach { $0.quality(bitrate: bitrate, fps: fps, prefersMotion: prefersMotion) }
+        browserServer?.videos.forEach { $0.quality(bitrate: bitrate, fps: fps, prefersMotion: prefersMotion) }
     }
     private var internetRetry: DispatchWorkItem?
     private var internetFailures = 0

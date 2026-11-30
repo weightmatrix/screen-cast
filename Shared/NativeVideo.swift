@@ -533,6 +533,7 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
 
     private func beginRoute(id: String, addresses: (local: String, remote: String)) {
         let next = NativeVideoPeer(source: captureSource, internet: internet, bitrate: bitrate, fps: fps, videoOnly: true)
+        next.quality(bitrate: bitrate, fps: fps, prefersMotion: prefersMotion)
         next.routeAddresses = addresses
         routeID = id
         routePeer = next
@@ -828,6 +829,7 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     private var timeout: DispatchWorkItem?
     private var bitrate: Int
     private var fps: Int
+    private var prefersMotion = false
     let directAudit: DirectConnectionAudit?
     init(source: NativeScreenSource? = nil, internet: Bool, bitrate: Int = 100_000_000, fps: Int = 60, auditDirect: Bool = false, auditSessionID: String? = nil, videoOnly: Bool = false) {
         self.videoOnly = videoOnly
@@ -898,14 +900,21 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
         timeout = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: work)
     }
-    func quality(bitrate: Int, fps: Int) { self.bitrate = relayEnabled ? min(bitrate,3_000_000) : bitrate; self.fps = relayEnabled ? min(fps,30) : fps; applyQuality() }
+    func quality(bitrate: Int, fps: Int, prefersMotion: Bool = false) {
+        self.bitrate = relayEnabled ? min(bitrate, 3_000_000) : bitrate
+        self.fps = relayEnabled ? min(fps, 30) : fps
+        self.prefersMotion = prefersMotion
+        applyQuality()
+        routePeer?.quality(bitrate: bitrate, fps: fps, prefersMotion: prefersMotion)
+    }
     private func applyQuality() {
         guard let peer, let sender else { return }
         budget.clamp(upper: bitrate)
         let encoderLimit = relayEnabled ? min(bitrate, 3_000_000) : (internet ? budget.limit : bitrate)
         let params = sender.parameters
         if relayEnabled { appliedRelayScale = captureSource?.relayScale ?? 1 }
-        params.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
+        let preference: RTCDegradationPreference = prefersMotion && !relayEnabled ? .maintainFramerate : .maintainResolution
+        params.degradationPreference = NSNumber(value: preference.rawValue)
         for encoding in params.encodings {
             if relayEnabled { encoding.scaleResolutionDownBy = NSNumber(value:appliedRelayScale) }
             encoding.maxBitrateBps = NSNumber(value: encoderLimit)

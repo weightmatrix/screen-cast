@@ -107,9 +107,9 @@ final class ConnectionRecovery {
         let changed = pathSignature != nil && pathSignature != signature
         pathSignature = signature; self.online = online
         if changed { onTransition?("path-changed online=\(online) healthy=\(state?() == .connected)") }
-        // A satisfied path notification (VPN/cost/IPv6/interface metadata) does not
+        // A path notification (VPN/cost/IPv6/interface metadata) does not
         // prove the active ICE pair failed. Let WebRTC migrate it while still connected.
-        if changed, !suspended, !(online && state?() == .connected) {
+        if changed, !suspended, state?() != .connected {
             if wasConnected { wasConnected = false; budget.reset() }
             cancelTransport?(); attemptStarted = nil
             if due == nil { schedule(now: clock()) }
@@ -125,7 +125,12 @@ final class ConnectionRecovery {
             wasConnected = true; attemptStarted = nil; due = nil
             return
         }
-        if wasConnected { wasConnected = false; budget.reset() }
+        if wasConnected {
+            wasConnected = false
+            budget.reset()
+            // Count offline time once the established peer itself reports failure.
+            schedule(now: now)
+        }
         if waitingForApproval?() == true {
             approvalWaiting = true; onMessage?("等待投送者审批，最多5分钟"); return
         }

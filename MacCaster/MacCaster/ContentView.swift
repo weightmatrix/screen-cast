@@ -118,14 +118,17 @@ private struct BrowserSenderAddresses: View {
         }
     }
     private func address(_ title: String, _ value: String) -> some View {
-        Button {
-            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string)
-            copied = value
-        } label: {
-            Label(copied == value ? "已复制\(title)地址" : "复制\(title)地址", systemImage: copied == value ? "checkmark" : (title == "公网" ? "globe" : "wifi"))
+        HStack(spacing: 6) {
+            Button {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string)
+                copied = value
+            } label: {
+                Label(copied == value ? "已复制\(title)地址" : "复制\(title)地址", systemImage: copied == value ? "checkmark" : (title == "公网" ? "globe" : "wifi"))
+            }
+            .controlSize(.large)
+            .help(value).accessibilityLabel("复制\(title)网页接收地址")
+            ReceiverQRCodeButton(route: title, address: value)
         }
-        .controlSize(.large)
-        .help(value).accessibilityLabel("复制\(title)网页接收地址")
     }
 }
 
@@ -236,6 +239,13 @@ private struct SessionRow: View {
             Divider()
             Text("\(session.encWidth) × \(session.encHeight) · \(Int(session.currentFPS)) fps")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            HStack {
+                ForEach(CastQualityPreset.allCases, id: \.self) { preset in
+                    Button(preset.title) {
+                        session.updateQuality(bitrate: preset.bitrate, fps: preset.fps, dimension: preset.macDimension, prefersMotion: preset.prefersMotion)
+                    }
+                }
+            }
             HStack {
                 Text("码率")
                 Spacer()

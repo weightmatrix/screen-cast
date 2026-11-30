@@ -50,7 +50,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
         return {width:video.videoWidth,height:video.videoHeight,decoded:inbound.framesDecoded,codec:stats.get(inbound.codecId).mimeType,colors,diagnostics:document.getElementById('diagnostics').textContent};
       });
       assert.equal(result.codec,'video/H264');assert.ok(result.decoded>0);assert.ok(result.width>=640);assert.ok(result.colors.every(rgb=>Math.max(...rgb)>180));
-      assert.match(result.diagnostics,/网页版本：115/);assert.match(result.diagnostics,/已收到画面/);assert.deepEqual(errors,[]);
+      assert.match(result.diagnostics,/网页版本：116/);assert.match(result.diagnostics,/已收到画面/);assert.deepEqual(errors,[]);
       if (mode === 'normal') {
         await page.evaluate(() => document.getElementById('video').pause());
         await page.waitForFunction(() => !document.getElementById('resume-video').hidden);

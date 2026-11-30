@@ -31,6 +31,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         let fps = defaults.integer(forKey: "broadcastFPS") == 60 ? 60 : 30
+        let prefersMotion = defaults.bool(forKey: "broadcastPrefersMotion")
         let bitrate = BroadcastSettings.clampedBitrate(defaults.integer(forKey: "broadcastBitrate"))
         let storedResolution = defaults.string(forKey: "broadcastResolution")
         let requestedResolution = BroadcastSettings.resolutionLimit(Int(storedResolution ?? "1600") ?? 1600)
@@ -44,7 +45,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             self.lastDiagnosticSnapshot = ""; self.lastDiagnosticNetwork = ""; self.lastPendingSnapshot = ""
             let server = CastingServer(port: 8318, accessCode: code, nativeSource: self.nativeCapture)
             server.connectionPassword = password
-            server.configureNative(bitrate: bitrate, fps: fps, dimension: requestedResolution)
+            server.configureNative(bitrate: bitrate, fps: fps, dimension: requestedResolution, prefersMotion: prefersMotion)
             server.nativeSource.onResolution = { summary in defaults.set(summary, forKey: "broadcastResolutionStatus") }
             self.server = server
             defaults.set("", forKey: "broadcastKick")
