@@ -527,7 +527,7 @@ struct ConnectionPathView: View {
     }
 }
 
-enum AudioGlyphKind { case microphone, speaker, devices }
+enum AudioGlyphKind { case microphone, speaker, camera, devices }
 
 /// Monochrome engraved outlines, using the same palette as the ornamental controls.
 struct AudioGlyph: Shape {
@@ -547,6 +547,10 @@ struct AudioGlyph: Shape {
                 path.move(to: CGPoint(x: x, y: x == 16 ? 8 : 5))
                 path.addQuadCurve(to: CGPoint(x: x, y: x == 16 ? 16 : 19), control: CGPoint(x: x + 5, y: 12))
             }
+        case .camera:
+            path.addRoundedRect(in: CGRect(x: 3, y: 6, width: 13, height: 12), cornerSize: CGSize(width: 2, height: 2))
+            path.move(to: CGPoint(x: 16, y: 10))
+            path.addLines([CGPoint(x: 21, y: 7), CGPoint(x: 21, y: 17), CGPoint(x: 16, y: 14)])
         case .devices:
             path.addRoundedRect(in: CGRect(x: 3, y: 4, width: 18, height: 14), cornerSize: CGSize(width: 2, height: 2))
             path.move(to: CGPoint(x: 8, y: 21)); path.addLine(to: CGPoint(x: 16, y: 21))
@@ -628,6 +632,9 @@ struct AudioDeviceSelectionPanel: View {
 struct SenderAudioQuickControls: View {
     @Binding var microphone: Bool
     var microphoneActive: Bool? = nil
+    #if os(macOS)
+    var camera: CastCamera? = nil
+    #endif
     @ObservedObject private var audio = RoomAudioSettings.shared
     @State private var inputDevices = false
     @State private var outputDevices = false
@@ -643,9 +650,25 @@ struct SenderAudioQuickControls: View {
                 CompactAudioButton(kind: .devices, title: "选择喇叭设备") { outputDevices = true }
                     .popover(isPresented: $outputDevices) { AudioDeviceSelectionPanel(input: false) }
             }
+            #if os(macOS)
+            if let camera { CameraQuickControl(camera: camera) }
+            #endif
         }.onAppear { audio.beginMetering() }
     }
 }
+
+#if os(macOS)
+struct CameraQuickControl: View {
+    @ObservedObject var camera: CastCamera
+
+    var body: some View {
+        CompactAudioButton(kind: .camera, title: camera.sharing ? "关闭摄像头" : "开启摄像头",
+                           active: camera.sharing, showsOff: !camera.sharing) {
+            camera.setSharing(!camera.sharing)
+        }
+    }
+}
+#endif
 
 struct ConnectionEntryView: View {
     @ObservedObject private var room = RoomSession.shared

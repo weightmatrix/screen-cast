@@ -355,11 +355,43 @@ enum NativeVideo {
 }
 
 #if os(macOS)
+private final class ViewerCameraRenderer: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    private let context = CIContext()
+    private let lock = NSLock()
+    private var lastFrame = -Double.infinity
+    private let pendingFrame = DispatchSemaphore(value: 1)
+    private let display: (CGImage) -> Void
+
+    init(display: @escaping (CGImage) -> Void) { self.display = display }
+    func setSize(_ size: CGSize) {}
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard let frame, let buffer = frame.buffer as? RTCCVPixelBuffer else { return }
+        lock.withLock {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastFrame >= 0.125, pendingFrame.wait(timeout: .now()) == .success else { return }
+            lastFrame = now
+            let orientation: Int32 = frame.rotation == ._90 ? 6 : frame.rotation == ._180 ? 3 : frame.rotation == ._270 ? 8 : 1
+            let image = CIImage(cvPixelBuffer: buffer.pixelBuffer).oriented(forExifOrientation: orientation)
+            guard let rendered = context.createCGImage(image, from: image.extent) else {
+                pendingFrame.signal()
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                defer { self.pendingFrame.signal() }
+                self.display(rendered)
+            }
+        }
+    }
+}
+
 final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     @Published private(set) var sharing = false
     @Published private(set) var testing = false
     @Published private(set) var message = ""
-    @Published var deviceID = ""
+    @Published var deviceID = UserDefaults.standard.string(forKey: "cast.cameraDevice") ?? "" {
+        didSet { UserDefaults.standard.set(deviceID, forKey: "cast.cameraDevice") }
+    }
     let session = AVCaptureSession()
     let source = NativeScreenSource()
     private let queue = DispatchQueue(label: "casting.camera")
@@ -745,6 +777,12 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     private var diagnostics: RTCDataChannel?
     private var lastRemoteStat = 0.0
     private var remoteTrack: RTCVideoTrack?
+    #if os(macOS)
+    private var cameraTransceiver: RTCRtpTransceiver?
+    private var viewerCameraTrack: RTCVideoTrack?
+    private var viewerCameraRenderer: ViewerCameraRenderer?
+    var onViewerCameraFrame: ((CGImage) -> Void)?
+    #endif
     private var sender: RTCRtpSender?
     private var candidates: [RTCIceCandidate] = []
     private var remoteSet = false
@@ -1040,14 +1078,15 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
         guard sending, let peer, let mediaFactory else { return }
         let track = mediaFactory.videoTrack(with: camera.source.source, trackId: Self.cameraTrackID)
         let options = RTCRtpTransceiverInit()
-        options.direction = .sendOnly
+        options.direction = .sendRecv
+        options.streamIds = [Self.cameraTrackID]
         let encoding = RTCRtpEncodingParameters()
         encoding.maxBitrateBps = 250_000
         encoding.maxFramerate = 15
         encoding.bitratePriority = 0.25
         encoding.networkPriority = .low
         options.sendEncodings = [encoding]
-        _ = peer.addTransceiver(with: track, init: options)
+        cameraTransceiver = peer.addTransceiver(with: track, init: options)
     }
     #endif
 
@@ -1057,7 +1096,14 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
             DispatchQueue.main.async {
                 guard let self, !self.closed else { return }
                 guard let original = sdp, error == nil else { self.fail("无法创建视频协商"); return }
-                let sdp = RTCSessionDescription(type: original.type, sdp: Self.audioSDP(original.sdp))
+                var contents = Self.audioSDP(original.sdp)
+                #if os(macOS)
+                if offer, self.cameraTransceiver != nil, let cameraSection = contents.range(of: "\r\nm=video ", options: .backwards),
+                   let headerEnd = contents.range(of: "\r\n", range: cameraSection.upperBound..<contents.endIndex) {
+                    contents.insert(contentsOf: "\r\na=x-touping-camera:1", at: headerEnd.lowerBound)
+                }
+                #endif
+                let sdp = RTCSessionDescription(type: original.type, sdp: contents)
                 self.peer?.setLocalDescription(sdp) { [weak self] error in
                     DispatchQueue.main.async {
                         guard let self, !self.closed else { return }
@@ -1129,6 +1175,10 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
         timeout?.cancel(); statsWork?.cancel(); firstFrameWork?.cancel(); disconnectedWork?.cancel()
         renderLock.lock(); renderClosed = true; imageHandler = nil; renderLock.unlock()
         remoteTrack?.remove(self); remoteTrack = nil
+        #if os(macOS)
+        if let viewerCameraRenderer { viewerCameraTrack?.remove(viewerCameraRenderer) }
+        viewerCameraTrack = nil; viewerCameraRenderer = nil
+        #endif
         RoomSession.shared.detach(diagnosticID)
         conversation?.delegate = nil; conversation?.close(); conversation = nil
         diagnostics?.delegate = nil; diagnostics?.close(); diagnostics = nil
@@ -1482,6 +1532,20 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver, streams: [RTCMediaStream]) {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.closed, let track = rtpReceiver.track as? RTCVideoTrack, track.trackId != Self.cameraTrackID else { return }
+            if self.sending {
+                #if os(macOS)
+                guard let camera = self.cameraTransceiver, camera.receiver.receiverId == rtpReceiver.receiverId else { return }
+                if let old = self.viewerCameraRenderer { self.viewerCameraTrack?.remove(old) }
+                let renderer = ViewerCameraRenderer { [weak self] frame in
+                    guard let self, !self.closed else { return }
+                    self.onViewerCameraFrame?(frame)
+                }
+                self.viewerCameraTrack = track
+                self.viewerCameraRenderer = renderer
+                track.add(renderer)
+                #endif
+                return
+            }
             self.remoteTrack = track; track.add(self)
         }
     }

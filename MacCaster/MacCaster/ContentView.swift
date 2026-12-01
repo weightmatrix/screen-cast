@@ -132,6 +132,28 @@ private struct BrowserSenderAddresses: View {
     }
 }
 
+private struct ViewerCameraStrip: View {
+    @ObservedObject var server: CastingServer
+    var body: some View {
+        if !server.viewerCameras.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 12) {
+                    ForEach(server.viewerCameras.keys.sorted(), id: \.self) { id in
+                        if let image = server.viewerCameras[id] {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Image(decorative: image, scale: 1)
+                                    .resizable().scaledToFit().frame(width: 144, height: 100)
+                                Text(server.diagnostics.first { $0.id == id }?.nickname ?? "观看者")
+                                    .font(.caption).lineLimit(1)
+                            }
+                        }
+                    }
+                }.padding(10)
+            }.appPanelStyle()
+        }
+    }
+}
+
 private struct SessionRow: View {
     @ObservedObject var session: StreamSession
     @ObservedObject var streamer: ScreenStreamer
@@ -152,6 +174,7 @@ private struct SessionRow: View {
                     Button(action: onStop) { Image(systemName: "stop.fill").foregroundStyle(.red) }
                 }.padding(12).background(AppPaperBackground())
             } else { expandedControls }
+            ViewerCameraStrip(server: session.server)
             RoomChatPanel().padding(22).appPanelStyle()
         }.onReceive(session.server.$pendingConnections) { if !$0.isEmpty { controlsCollapsed = false; showConnections = true } }
     }
@@ -203,7 +226,7 @@ private struct SessionRow: View {
                 }.frame(maxWidth: .infinity, alignment: .topLeading)
                 VStack(spacing: 14) {
                     SharingIllustration(compact: true)
-                    SenderAudioQuickControls(microphone: $session.sendsMicrophone, microphoneActive: session.microphoneActive)
+                    SenderAudioQuickControls(microphone: $session.sendsMicrophone, microphoneActive: session.microphoneActive, camera: session.server.camera)
                 }
             }
             Divider()

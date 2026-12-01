@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 117', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 118', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：117\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：118\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 117\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 118\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -322,14 +322,23 @@
     if (!s || s.closed) return;
     if(s.connected) report(s, 'ended');
     window.ToupingRoom?.stop(s);
-    if (current === s) clearRemoteCamera();
+    if (current === s) {stopCameraPreview();clearRemoteCamera();}
     s.safeEnd = s.safeEnd || (/超时/.test(text || '')?'超时':/中断/.test(text || '')?'网络中断':/拒绝|密码|认证/.test(text || '')?'接入失败':text?'会话结束':'已断开');
     s.closed = true; clearTimeout(s.timeout); clearTimeout(s.disconnected); clearTimeout(s.retry); clearInterval(s.clock); clearInterval(s.mediaClock);
     if (local && s.id) fetch('./leave', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:s.id}),keepalive:true}).catch(()=>{});
     s.abort.abort(); if(s.ws) s.ws.close(); diagnostics(s); s.pc.close();
-    if (current === s) { setPageFullscreen(false); current = null; updateResumeButton(null); $('video').srcObject = null; $('start').disabled=false; $('stop').disabled=true; $('play').disabled=true; status(text || '已断开'); }
+    if (current === s) { setPageFullscreen(false); current = null; syncCameraControls(); updateResumeButton(null); $('video').srcObject = null; $('start').disabled=false; $('stop').disabled=true; $('play').disabled=true; status(text || '已断开'); }
   }
   function fail(s, error) { if (current === s && !s.closed) { console.warn('接收连接失败：', error.message); stop(s, error.message || '连接失败，请重试'); } }
+  function cameraOffer(sdp) {
+    const video = sdp.split(/\r?\nm=/).filter(section => section.startsWith('video ') && !/^video 0 /.test(section));
+    const section = video.find(section => /^a=x-touping-camera:1\r?$/m.test(section) ||
+      /^a=(?:msid:|ssrc:[^ ]+ msid:)[^\r\n]*\btouping-camera-v1\b/m.test(section)) ||
+      (video.length === 2 ? video[1] : null);
+    if (!section) return null;
+    const mid = /^a=mid:(\S+)/m.exec(section)?.[1];
+    return mid == null ? null : {mid, returnVideo:/^a=sendrecv\r?$/m.test(section)};
+  }
   async function receive(s, packet) {
     if (current !== s || s.closed) return;
     if ((s.received += JSON.stringify(packet).length) > 65536) throw Error('连接响应超过限制');
@@ -360,11 +369,17 @@
       s.paired=true; s.awaitingApproval=false; clearTimeout(s.timeout); s.deadline=Date.now()+35000; s.timeout=setTimeout(()=>requestRelay(s),35000); status(s.relayEnabled?'正在建立服务器中转…':'配对成功，正在检查设备直连…');
       for(const candidate of packet.sdp.match(/^a=candidate:.*$/gm) || []) tally(s.remoteCandidates,candidate.slice(2));
       diagnostics(s);
-      s.hasCameraTrack = /(?:^|\s)touping-camera-v1(?:\s|$)/m.test(packet.sdp);
+      s.cameraOffer = cameraOffer(packet.sdp);
+      s.hasCameraTrack = !!s.cameraOffer;
       await s.pc.setRemoteDescription({type:'offer',sdp:packet.sdp}); s.relayAwaitingOffer=false;
+      if (s.cameraOffer?.returnVideo) {
+        const camera = s.pc.getTransceivers().find(t => t.mid === s.cameraOffer.mid);
+        if (camera) camera.direction = 'sendrecv';
+      }
       window.ToupingRoom?.prepare(s);
       for(const ice of s.ice.splice(0)) await s.pc.addIceCandidate(ice);
       await s.pc.setLocalDescription(await s.pc.createAnswer());
+      if (current === s && !s.closed) syncCameraControls();
       // Native endpoints require this session marker for their split stereo audio.
       const answer = packet.sdp.includes('a=x-touping-audio:split-v1')
         ? s.pc.localDescription.sdp.replace('\r\nm=', '\r\na=x-touping-audio:split-v1\r\nm=') : s.pc.localDescription.sdp;
@@ -463,7 +478,12 @@
     s.pc.ontrack=event=>{
       if(current!==s || s.closed) return;
       if (event.track.kind === 'video') {
-        if (event.track.id === 'touping-camera-v1') { showRemoteCamera(s, event.track); return; }
+        if (event.track.id === 'touping-camera-v1' ||
+            (s.cameraOffer && event.transceiver?.mid === s.cameraOffer.mid) ||
+            event.streams?.some(stream => stream.id === 'touping-camera-v1')) {
+          showRemoteCamera(s, event.track);
+          return;
+        }
         s.screenMid = event.transceiver?.mid;
       }
       if(!stream.getTracks().includes(event.track))stream.addTrack(event.track);
@@ -511,6 +531,7 @@
         status(s.picture?'已连接 · 已收到画面':'已直连，等待首帧画面…');
         mediaStatus(s);
         void sampleMedia(s);
+        syncCameraControls();
       } else if (state === 'failed' && !s.connected) {
         requestRelay(s);
       } else if (['failed','disconnected'].includes(state) && s.connected) {
@@ -606,32 +627,75 @@
   video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged',syncCast);
   if(video.remote)for(const event of ['connect','disconnect'])video.remote.addEventListener(event,syncCast);
   syncCast();
-  const cameraPreview = $('camera-preview'), cameraDevice = $('camera-device'), cameraTest = $('camera-test');
-  let previewRequest = 0;
+  const cameraPreview = $('camera-preview'), cameraDevice = $('camera-device');
+  const cameraTest = $('camera-test'), cameraShare = $('camera-share'), cameraQuick = $('camera-share-quick');
+  let previewRequest = 0, cameraMode = '', cameraSender;
+  function currentCameraSender() {
+    const s = current;
+    if (!s?.connected || !s.cameraOffer?.returnVideo || s.closed) return null;
+    const transceiver = s.pc.getTransceivers().find(t => t.mid === s.cameraOffer.mid);
+    return ['sendrecv','sendonly'].includes(transceiver?.currentDirection) ? transceiver.sender : null;
+  }
+  function syncCameraControls() {
+    const sender = currentCameraSender();
+    for (const button of [cameraShare,cameraQuick]) {
+      button.disabled = !sender;
+      button.setAttribute('aria-pressed',String(cameraMode === 'share'));
+      controlText(button,cameraMode === 'share'?'关闭我的摄像头':'开启我的摄像头');
+    }
+    cameraTest.setAttribute('aria-pressed',String(cameraMode === 'test'));
+    controlText(cameraTest,cameraMode === 'test'?'停止测试':'测试我的摄像头');
+  }
+  function cameraStatus(text) {
+    $('camera-status').textContent = text;
+    $('camera-quick-status').textContent = text;
+  }
   function stopCameraPreview() {
     previewRequest++;
     cameraPreview.srcObject?.getTracks().forEach(track => track.stop());
     cameraPreview.srcObject = null;
     cameraPreview.hidden = true;
-    cameraTest.setAttribute('aria-pressed','false');
-    controlText(cameraTest,'测试我的摄像头');
+    cameraMode = '';
+    if (cameraSender) void cameraSender.replaceTrack(null).catch(() => {});
+    cameraSender = null;
+    syncCameraControls();
   }
-  async function startCameraPreview() {
+  async function startCameraPreview(mode) {
     stopCameraPreview();
     const request = previewRequest;
     const devices = navigator.mediaDevices;
-    $('camera-status').textContent = '';
+    const sender = mode === 'share' ? currentCameraSender() : null;
+    cameraStatus('');
+    if (mode === 'share' && !sender) return;
     if (!devices?.getUserMedia) {
-      $('camera-status').textContent = '此页面无法打开摄像头，请使用 HTTPS 接收页。';
+      cameraStatus('浏览器需要 HTTPS 才能打开摄像头。请使用投送者提供的公网接收地址。');
       return;
     }
+    cameraMode = mode;
+    syncCameraControls();
     try {
-      const stream = await devices.getUserMedia({audio:false,video:cameraDevice.value ? {deviceId:{exact:cameraDevice.value}} : true});
+      const stream = await devices.getUserMedia({audio:false,video:{
+        width:{ideal:640,max:640},height:{ideal:480,max:480},frameRate:{ideal:12,max:15},
+        ...(cameraDevice.value ? {deviceId:{exact:cameraDevice.value}} : {})
+      }});
       if (request !== previewRequest) {stream.getTracks().forEach(track => track.stop());return;}
       cameraPreview.srcObject = stream;
+      if (sender) {
+        cameraSender = sender;
+        await sender.replaceTrack(stream.getVideoTracks()[0]);
+        if (request !== previewRequest) return;
+        const parameters = sender.getParameters();
+        if (parameters.encodings?.length) {
+          parameters.encodings[0].maxBitrate = 250000;
+          parameters.encodings[0].maxFramerate = 15;
+          await sender.setParameters(parameters).catch(() => {});
+        }
+      }
+      if (request !== previewRequest) return;
       cameraPreview.hidden = false;
-      cameraTest.setAttribute('aria-pressed','true');
-      controlText(cameraTest,'停止测试');
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        if (request === previewRequest) stopCameraPreview();
+      }, {once:true});
       const list = await devices.enumerateDevices().catch(() => []);
       if (request !== previewRequest || !list.length) return;
       const selection = cameraDevice.value;
@@ -641,14 +705,14 @@
       }
       if (Array.from(cameraDevice.options).some(option => option.value === selection)) cameraDevice.value = selection;
     } catch (_) {
-      if (request === previewRequest) $('camera-status').textContent = '无法打开摄像头，请检查设备和浏览器权限。';
+      if (request !== previewRequest) return;
+      stopCameraPreview();
+      cameraStatus('无法打开摄像头，请检查设备和浏览器权限。');
     }
   }
-  cameraTest.onclick = () => {
-    if (cameraPreview.srcObject) stopCameraPreview();
-    else void startCameraPreview();
-  };
-  cameraDevice.onchange = () => {if (cameraPreview.srcObject) void startCameraPreview();};
+  cameraTest.onclick = () => cameraMode === 'test' ? stopCameraPreview() : void startCameraPreview('test');
+  cameraQuick.onclick = cameraShare.onclick = () => cameraMode === 'share' ? stopCameraPreview() : void startCameraPreview('share');
+  cameraDevice.onchange = () => {if (cameraMode) void startCameraPreview(cameraMode);};
 
   const cameraWindow = $('camera-window'), remoteCamera = $('remote-camera'), cameraHandle = $('camera-handle');
   let cameraFrame, cameraTimer, cameraVisible = false, cameraCollapsed = false, drag;

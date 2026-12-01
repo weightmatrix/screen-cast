@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if os(macOS)
+import CoreGraphics
+#endif
 import Network
 
 final class CastingServer: ObservableObject {
@@ -74,6 +77,10 @@ final class CastingServer: ObservableObject {
     private var diagnosticValues: [String: PeerDiagnostic] = [:]
     private func watch(_ video: NativeVideoPeer, route: String) {
         video.quality(bitrate: nativeBitrate, fps: nativeFPS, prefersMotion: nativePrefersMotion)
+        #if os(macOS)
+        let id = video.diagnosticID
+        video.onViewerCameraFrame = { [weak self] image in self?.displayViewerCamera(image, id: id) }
+        #endif
         video.senderNickname = senderNickname
         diagnosticValues[video.diagnosticID] = PeerDiagnostic(id: video.diagnosticID, device: "接收设备", route: "正在测试直连", localEndpoint: "—", remoteEndpoint: "—", rttMS: nil, source: route)
         video.onDiagnostic = { [weak self, weak video] value in
@@ -89,6 +96,12 @@ final class CastingServer: ObservableObject {
     }
     private func publishDiagnostics() {
         let active = Set(nativePeers.values.map(\.diagnosticID) + (nativeHost?.videos.map(\.diagnosticID) ?? []) + (browserServer?.videos.map(\.diagnosticID) ?? []))
+        #if os(macOS)
+        for id in viewerCameras.keys.filter({ !active.contains($0) }) {
+            viewerCameras.removeValue(forKey: id)
+            viewerCameraExpiry.removeValue(forKey: id)
+        }
+        #endif
         diagnosticValues = diagnosticValues.filter { active.contains($0.key) }
         diagnostics = diagnosticValues.values.sorted { $0.id < $1.id }
     }
@@ -134,6 +147,32 @@ final class CastingServer: ObservableObject {
     private var internetListener: NWListener?
     #if os(macOS)
     let camera = CastCamera()
+    @Published private(set) var viewerCameras: [String: CGImage] = [:]
+    private var viewerCameraExpiry: [String: TimeInterval] = [:]
+    private var viewerCameraCleanup: DispatchWorkItem?
+
+    private func displayViewerCamera(_ image: CGImage, id: String) {
+        viewerCameras[id] = image
+        viewerCameraExpiry[id] = ProcessInfo.processInfo.systemUptime + 3
+        scheduleViewerCameraCleanup()
+    }
+
+    private func scheduleViewerCameraCleanup() {
+        guard viewerCameraCleanup == nil, !viewerCameraExpiry.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.viewerCameraCleanup = nil
+            let now = ProcessInfo.processInfo.systemUptime
+            let expired = self.viewerCameraExpiry.filter { $0.value <= now }.map(\.key)
+            for id in expired {
+                self.viewerCameraExpiry.removeValue(forKey: id)
+                self.viewerCameras.removeValue(forKey: id)
+            }
+            self.scheduleViewerCameraCleanup()
+        }
+        viewerCameraCleanup = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
     #endif
     let nativeSource: NativeScreenSource
     private var nativePeers: [ObjectIdentifier: NativeVideoPeer] = [:]
@@ -373,6 +412,8 @@ final class CastingServer: ObservableObject {
 
     func stop() {
         #if os(macOS)
+        viewerCameraCleanup?.cancel(); viewerCameraCleanup = nil
+        viewerCameraExpiry.removeAll(); viewerCameras.removeAll()
         let camera = camera
         Task { @MainActor in camera.stop() }
         #endif

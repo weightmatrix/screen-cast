@@ -84,6 +84,7 @@ struct RoomAudioControls: View {
     var senderMicrophone: Binding<Bool>? = nil
     #if os(macOS)
     var senderCamera: CastCamera? = nil
+    var cameraPreviewOnly = false
     #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -121,7 +122,7 @@ struct RoomAudioControls: View {
                 Text("这里控制共用语音的播放；投屏原声由接收页喇叭控制。").font(.caption).foregroundStyle(.secondary)
             }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
             #if os(macOS)
-            if let senderCamera { CastCameraControls(camera: senderCamera) }
+            if let senderCamera { CastCameraControls(camera: senderCamera, previewOnly: cameraPreviewOnly) }
             #endif
             Button("刷新设备") { audio.refreshDevices() }
             Text("绿色音量图标表示当前音量。多人语音建议使用耳机，避免扬声器回声。").font(.caption).foregroundStyle(.secondary)
@@ -134,13 +135,19 @@ struct RoomAudioControls: View {
 #if os(macOS)
 private struct CastCameraControls: View {
     @ObservedObject var camera: CastCamera
+    let previewOnly: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("摄像头").font(.headline)
             HStack {
-                AudioActionButton(title: camera.sharing ? "摄像头已开启" : "摄像头已关闭", active: camera.sharing) {
-                    camera.setSharing(!camera.sharing)
+                Image(systemName: camera.sharing || camera.testing ? "video.fill" : "video.slash.fill")
+                    .font(.system(size: 25)).foregroundStyle(.secondary)
+                    .frame(width: 34, height: 34).accessibilityHidden(true)
+                if !previewOnly {
+                    AudioActionButton(title: camera.sharing ? "摄像头已开启" : "摄像头已关闭", active: camera.sharing) {
+                        camera.setSharing(!camera.sharing)
+                    }
                 }
                 AudioActionButton(title: camera.testing ? "停止测试" : "测试摄像头", active: camera.testing) {
                     camera.setTesting(!camera.testing)
@@ -151,6 +158,7 @@ private struct CastCameraControls: View {
                 ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
             }.onChange(of: camera.deviceID) { camera.refresh() }
             if camera.testing { CastCameraPreview(session: camera.session).frame(height: 144) }
+            if previewOnly { Text("在各投屏卡片开启摄像头分享。").font(.caption).foregroundStyle(.secondary) }
             if !camera.message.isEmpty { Text(camera.message).font(.caption).foregroundStyle(.red) }
         }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
             .onDisappear { if camera.testing { camera.setTesting(false) } }

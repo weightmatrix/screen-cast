@@ -79,6 +79,7 @@ struct MacCasterApp: App {
 
 private struct AppearanceSettingsView: View {
     @EnvironmentObject private var streamer: ScreenStreamer
+    @StateObject private var settingsCamera = CastCamera()
     @AppStorage("appMode") private var activeMode = "cast"
     @State private var passwordDraft = ""
     @State private var passwordError = false
@@ -106,7 +107,9 @@ private struct AppearanceSettingsView: View {
                 AppLanguagePicker()
             }
             RoomPreferences()
-            Section("声音设备与测试") { RoomAudioControls(receiver: activeMode == "receive") }
+            Section("声音、视频设备与测试") {
+                RoomAudioControls(receiver: activeMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true)
+            }
             Section("连接密码") {
                 SecureField("连接密码（6–64位）", text: $passwordDraft)
                 Button("设置连接密码") {

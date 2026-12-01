@@ -11,17 +11,28 @@ const assert=require('node:assert/strict'), path=require('node:path');
   try {
     async function receiver() {
       const page=await browser.newPage();
-      let joins=0;
+      let joins=0, offered=false;
       await page.addInitScript(()=>{
         window.fixturePeers=[];
         window.RTCPeerConnection=class {
           constructor() {
             this.connectionState='new';
             this.iceConnectionState='checking';
+            const sender={
+              track:null, calls:[],
+              async replaceTrack(track){this.track=track;this.calls.push(track);},
+              getParameters(){return {encodings:[{}]};},
+              async setParameters(parameters){this.parameters=parameters;}
+            };
+            this.camera={mid:'2',currentDirection:null,sender};
             fixturePeers.push(this);
           }
           createDataChannel(){return {};}
           async getStats(){return new Map();}
+          getTransceivers(){return [this.camera];}
+          async setRemoteDescription(sdp){this.remoteDescription=sdp;}
+          async createAnswer(){return {type:'answer',sdp:'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n'};}
+          async setLocalDescription(sdp){this.localDescription=sdp;this.camera.currentDirection=this.camera.direction;}
           close(){this.connectionState='closed';}
         };
         window.setFixtureState=(index,state)=>{
@@ -34,14 +45,18 @@ const assert=require('node:assert/strict'), path=require('node:path');
           context.fillStyle='red';
           context.fillRect(0,0,canvas.width,canvas.height);
         },60);
+        navigator.mediaDevices.getUserMedia=async constraints=>{
+          window.cameraConstraints=constraints;
+          return canvas.captureStream(15);
+        };
         window.startFixtureVideo=index=>{
           setFixtureState(index,'connected');
-          fixturePeers[index].ontrack({track:canvas.captureStream(15).getVideoTracks()[0]});
+          fixturePeers[index].ontrack({track:canvas.captureStream(15).getVideoTracks()[0],transceiver:{mid:'1'}});
         };
         window.startFixtureCamera=index=>{
           const track=canvas.captureStream(15).getVideoTracks()[0];
-          Object.defineProperty(track,'id',{value:'touping-camera-v1'});
-          fixturePeers[index].ontrack({track});
+          // Safari/Chromium may expose a synthetic track ID; only the SDP MID is stable.
+          fixturePeers[index].ontrack({track,transceiver:{mid:'2'}});
           return track.id;
         };
       });
@@ -53,13 +68,19 @@ const assert=require('node:assert/strict'), path=require('node:path');
         }
         if(name==='challenge') return route.fulfill({json:{id:'fixture',nonce:'0123456789abcdef0123456789abcdef'}});
         if(name==='join') return route.fulfill({json:{id:'fixture-'+(++joins)}});
+        if(name==='poll' && !offered) {
+          offered=true;
+          const sdp=['v=0','m=video 9 UDP/TLS/RTP/SAVPF 96','a=mid:1','a=sendonly',
+            'm=video 9 UDP/TLS/RTP/SAVPF 96','a=x-touping-camera:1','a=mid:2','a=sendrecv',''].join('\r\n');
+          return route.fulfill({json:{events:[{type:'offer',sdp}]}});
+        }
         return route.fulfill({json:{events:[]}});
       });
       await page.goto('http://127.0.0.1:20641/#code=61328407');
       await page.fill('#password','Fixture-only-71');
       await page.fill('#application','Peer recovery fixture');
       await page.click('#start');
-      await page.waitForFunction(()=>fixturePeers.length===1);
+      await page.waitForFunction(()=>fixturePeers[0]?.localDescription);
       await page.evaluate(()=>startFixtureVideo(0));
       await page.waitForFunction(()=>document.getElementById('diagnostics').textContent.includes('已收到画面'));
       return {page, joins:()=>joins};
@@ -75,6 +96,17 @@ const assert=require('node:assert/strict'), path=require('node:path');
     ]);
     assert.notEqual(tracks[0],cameraID);
     assert.equal(tracks[1],cameraID);
+    const share=affected.page.locator('#camera-share-quick');
+    await share.click();
+    await affected.page.waitForFunction(()=>fixturePeers[0].camera.sender.track?.kind==='video');
+    assert.equal(await affected.page.evaluate(()=>cameraConstraints.audio),false);
+    await share.click();
+    assert.equal(await affected.page.evaluate(()=>fixturePeers[0].camera.sender.track),null);
+    await affected.page.keyboard.press('Escape');
+    await affected.page.locator('#camera-test').click();
+    await affected.page.waitForFunction(()=>!document.querySelector('#camera-preview').hidden);
+    assert.equal(await affected.page.evaluate(()=>fixturePeers[0].camera.sender.track),null);
+    await affected.page.locator('#camera-test').click();
     await affected.page.locator('#camera-handle').press('ArrowLeft');
     assert.match(await affected.page.locator('#camera-window').evaluate(node=>node.style.left),/px$/);
     await affected.page.locator('#camera-collapse').click();
@@ -100,6 +132,6 @@ const assert=require('node:assert/strict'), path=require('node:path');
     await affected.page.evaluate(()=>setFixtureState(1,'failed'));
     await affected.page.waitForFunction(()=>document.getElementById('start').disabled===false,null,{timeout:14000});
     assert.equal(affected.joins(),2);
-    console.log('PASS one bounded peer-specific rejoin, approval preserved, healthy receiver uninterrupted, camera track isolated and movable');
+    console.log('PASS one bounded peer-specific rejoin, approval preserved, healthy receiver uninterrupted, MID-isolated camera overlay, viewer camera send/stop and local preview');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
