@@ -88,6 +88,22 @@ const assert=require('node:assert/strict'), path=require('node:path');
 
     const affected=await receiver();
     const healthy=await receiver();
+    assert.equal(await affected.page.evaluate(()=>!!document.fullscreenElement),false);
+    await affected.page.evaluate(()=>{
+      const video=document.getElementById('video');
+      video.requestFullscreen=async()=>{window.fullscreenTarget=video.id;};
+      video.webkitEnterFullscreen=undefined;
+      video.webkitRequestFullscreen=undefined;
+    });
+    await affected.page.locator('#fullscreen').click();
+    assert.equal(await affected.page.evaluate(()=>window.fullscreenTarget),'video');
+    await affected.page.evaluate(()=>{
+      document.getElementById('video').requestFullscreen=()=>Promise.reject(new Error('fixture rejection'));
+    });
+    await affected.page.locator('#fullscreen').click();
+    await affected.page.waitForFunction(()=>document.getElementById('status').textContent.includes('无法进入视频全屏'));
+    assert.equal(await affected.page.evaluate(()=>!!document.fullscreenElement||document.documentElement.classList.contains('watch-fullscreen')),false);
+
     const cameraID=await affected.page.evaluate(()=>startFixtureCamera(0));
     await affected.page.waitForFunction(()=>!document.getElementById('camera-window').hidden);
     const tracks=await affected.page.evaluate(()=>[
@@ -96,13 +112,12 @@ const assert=require('node:assert/strict'), path=require('node:path');
     ]);
     assert.notEqual(tracks[0],cameraID);
     assert.equal(tracks[1],cameraID);
-    const share=affected.page.locator('#camera-share-quick');
+    const share=affected.page.locator('#camera-share');
     await share.click();
     await affected.page.waitForFunction(()=>fixturePeers[0].camera.sender.track?.kind==='video');
     assert.equal(await affected.page.evaluate(()=>cameraConstraints.audio),false);
     await share.click();
     assert.equal(await affected.page.evaluate(()=>fixturePeers[0].camera.sender.track),null);
-    await affected.page.keyboard.press('Escape');
     await affected.page.locator('#camera-test').click();
     await affected.page.waitForFunction(()=>!document.querySelector('#camera-preview').hidden);
     assert.equal(await affected.page.evaluate(()=>fixturePeers[0].camera.sender.track),null);

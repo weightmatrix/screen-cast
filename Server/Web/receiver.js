@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 121', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 122', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：121\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：122\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 121\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 122\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -214,7 +214,7 @@
     if(!s.connected) {diagnostics(s);return;}
     const video=$('video');
     if(pictureReady(s)) {
-      if(!s.picture) {s.picture=true;status('已连接 · 已收到画面');void maximize(true, s);}
+      if(!s.picture) {s.picture=true;status('已连接 · 已收到画面');}
     } else if(!s.picture && performance.now()-s.connectedAt>=12000) {
       if(s.playError) status('已直连，但播放器尚未播放；请点击“播放画面”');
       else if(!s.stream?.getVideoTracks().length) status('已直连，但没有收到视频轨道；请检查投送端是否仍在分享');
@@ -327,7 +327,7 @@
     s.closed = true; clearTimeout(s.timeout); clearTimeout(s.disconnected); clearTimeout(s.retry); clearInterval(s.clock); clearInterval(s.mediaClock);
     if (local && s.id) fetch('./leave', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:s.id}),keepalive:true}).catch(()=>{});
     s.abort.abort(); if(s.ws) s.ws.close(); diagnostics(s); s.pc.close();
-    if (current === s) { setPageFullscreen(false); current = null; syncCameraControls(); updateResumeButton(null); $('video').srcObject = null; $('start').disabled=false; $('stop').disabled=true; $('play').disabled=true; status(text || '已断开'); }
+    if (current === s) { current = null; syncCameraControls(); updateResumeButton(null); $('video').srcObject = null; $('start').disabled=false; $('stop').disabled=true; $('play').disabled=true; status(text || '已断开'); }
   }
   function fail(s, error) { if (current === s && !s.closed) { console.warn('接收连接失败：', error.message); stop(s, error.message || '连接失败，请重试'); } }
   function cameraOffer(sdp) {
@@ -370,7 +370,6 @@
       for(const candidate of packet.sdp.match(/^a=candidate:.*$/gm) || []) tally(s.remoteCandidates,candidate.slice(2));
       diagnostics(s);
       s.cameraOffer = cameraOffer(packet.sdp);
-      s.hasCameraTrack = !!s.cameraOffer;
       await s.pc.setRemoteDescription({type:'offer',sdp:packet.sdp}); s.relayAwaitingOffer=false;
       if (s.cameraOffer?.returnVideo) {
         const camera = s.pc.getTransceivers().find(t => t.mid === s.cameraOffer.mid);
@@ -572,42 +571,20 @@
   $('video').volume=Number.isFinite(rememberedVolume)?Math.max(0,Math.min(1,rememberedVolume)):1;
   $('video').addEventListener('volumechange',()=>{syncSound();writePreference('touping-speaker-muted',String($('video').muted));writePreference('touping-speaker-volume',String($('video').volume));});
   $('speaker-sound').onclick=toggleSound;syncSound();
-  const setPageFullscreen = enabled => {
-    document.documentElement.classList.toggle('watch-fullscreen', enabled);
-    controlText($('fullscreen'), enabled ? '退出全屏' : '全屏观看');
-  };
-  const maximize = async (automatic = false, session = current) => {
+  $('fullscreen').onclick = async () => {
     const video = $('video');
-    if (document.documentElement.classList.contains('watch-fullscreen')) {
-      if (!automatic) {setPageFullscreen(false);resumeWatching();}
-      return;
-    }
     try {
-      if (document.fullscreenElement) {
-        if (!automatic) await document.exitFullscreen();
-        return;
+      if (document.fullscreenElement === video) { await document.exitFullscreen(); return; }
+      if (video.webkitDisplayingFullscreen) { video.webkitExitFullscreen(); return; }
+      if (video.requestFullscreen) {
+        try { await video.requestFullscreen(); return; }
+        catch (_) { /* Safari may expose only the native video player. */ }
       }
-      if (video.webkitDisplayingFullscreen) {
-        if (!automatic) video.webkitExitFullscreen();
-        return;
-      }
-      if ($('viewer').requestFullscreen) {
-        try { await $('viewer').requestFullscreen(); return; }
-        catch (_) { /* Try the platform player before using the page viewport. */ }
-      }
-      if (session?.hasCameraTrack && current === session && !session.closed) {setPageFullscreen(true);return;}
       if (video.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
       if (video.webkitRequestFullscreen) { video.webkitRequestFullscreen(); return; }
-    } catch (_) { /* Native fullscreen may require a user gesture. */ }
-    if (current === session && (!automatic || session && !session.closed)) setPageFullscreen(true);
+    } catch (_) { /* The browser can refuse fullscreen. */ }
+    status('此浏览器当前无法进入视频全屏。');
   };
-  $('fullscreen').onclick = () => maximize();
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && document.documentElement.classList.contains('watch-fullscreen')) {
-      setPageFullscreen(false);
-      resumeWatching();
-    }
-  });
   document.addEventListener('fullscreenchange', () => {if (!document.fullscreenElement) resumeWatching();});
   $('video').addEventListener('webkitendfullscreen', resumeWatching);
   // Keep a visible entry even when native media controls hide their route button.
@@ -628,7 +605,7 @@
   if(video.remote)for(const event of ['connect','disconnect'])video.remote.addEventListener(event,syncCast);
   syncCast();
   const cameraPreview = $('camera-preview'), cameraDevice = $('camera-device');
-  const cameraTest = $('camera-test'), cameraShare = $('camera-share'), cameraQuick = $('camera-share-quick');
+  const cameraTest = $('camera-test'), cameraShare = $('camera-share');
   let previewRequest = 0, cameraMode = '', cameraSender;
   function currentCameraSender() {
     const s = current;
@@ -637,20 +614,16 @@
     return ['sendrecv','sendonly'].includes(transceiver?.currentDirection) ? transceiver.sender : null;
   }
   function syncCameraControls() {
-    const sender = currentCameraSender();
-    for (const button of [cameraShare,cameraQuick]) {
-      button.disabled = !sender;
-      button.setAttribute('aria-pressed',String(cameraMode === 'share'));
-      button.setAttribute('data-active',String(cameraMode === 'share'));
-      controlText(button,cameraMode === 'share'?'摄像已开启':'摄像已关闭');
-    }
+    cameraShare.disabled = !currentCameraSender();
+    cameraShare.setAttribute('aria-pressed',String(cameraMode === 'share'));
+    cameraShare.setAttribute('data-active',String(cameraMode === 'share'));
+    controlText(cameraShare,cameraMode === 'share'?'摄像已开启':'摄像已关闭');
     cameraTest.setAttribute('aria-pressed',String(cameraMode === 'test'));
     cameraTest.setAttribute('data-active',String(cameraMode === 'test'));
     controlText(cameraTest,cameraMode === 'test'?'停止测试':'测试摄像');
   }
   function cameraStatus(text) {
     $('camera-status').textContent = text;
-    $('camera-quick-status').textContent = text;
   }
   function stopCameraPreview() {
     previewRequest++;
@@ -713,7 +686,7 @@
     }
   }
   cameraTest.onclick = () => cameraMode === 'test' ? stopCameraPreview() : void startCameraPreview('test');
-  cameraQuick.onclick = cameraShare.onclick = () => cameraMode === 'share' ? stopCameraPreview() : void startCameraPreview('share');
+  cameraShare.onclick = () => cameraMode === 'share' ? stopCameraPreview() : void startCameraPreview('share');
   cameraDevice.onchange = () => {if (cameraMode) void startCameraPreview(cameraMode);};
 
   const cameraWindow = $('camera-window'), remoteCamera = $('remote-camera'), cameraHandle = $('camera-handle');
@@ -733,7 +706,6 @@
   }
   function showRemoteCamera(s, track) {
     clearRemoteCamera();
-    s.hasCameraTrack = true;
     remoteCamera.srcObject = new MediaStream([track]);
     const onFrame = () => {
       if (current !== s || s.closed || track.readyState === 'ended') return;
