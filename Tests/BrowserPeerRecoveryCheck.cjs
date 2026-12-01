@@ -38,6 +38,12 @@ const assert=require('node:assert/strict'), path=require('node:path');
           setFixtureState(index,'connected');
           fixturePeers[index].ontrack({track:canvas.captureStream(15).getVideoTracks()[0]});
         };
+        window.startFixtureCamera=index=>{
+          const track=canvas.captureStream(15).getVideoTracks()[0];
+          Object.defineProperty(track,'id',{value:'touping-camera-v1'});
+          fixturePeers[index].ontrack({track});
+          return track.id;
+        };
       });
       await page.route('http://127.0.0.1:20641/**',route=>{
         const name=new URL(route.request().url()).pathname.slice(1)||'receiver.html';
@@ -61,6 +67,21 @@ const assert=require('node:assert/strict'), path=require('node:path');
 
     const affected=await receiver();
     const healthy=await receiver();
+    const cameraID=await affected.page.evaluate(()=>startFixtureCamera(0));
+    await affected.page.waitForFunction(()=>!document.getElementById('camera-window').hidden);
+    const tracks=await affected.page.evaluate(()=>[
+      document.querySelector('#video').srcObject.getVideoTracks()[0].id,
+      document.querySelector('#remote-camera').srcObject.getVideoTracks()[0].id
+    ]);
+    assert.notEqual(tracks[0],cameraID);
+    assert.equal(tracks[1],cameraID);
+    await affected.page.locator('#camera-handle').press('ArrowLeft');
+    assert.match(await affected.page.locator('#camera-window').evaluate(node=>node.style.left),/px$/);
+    await affected.page.locator('#camera-collapse').click();
+    assert.equal(await affected.page.locator('#camera-window').evaluate(node=>node.hidden),true);
+    await affected.page.locator('#camera-show').click();
+    assert.equal(await affected.page.locator('#camera-window').evaluate(node=>node.hidden),false);
+
     await affected.page.evaluate(()=>{
       setFixtureState(0,'disconnected');
       setFixtureState(0,'connected');
@@ -79,6 +100,6 @@ const assert=require('node:assert/strict'), path=require('node:path');
     await affected.page.evaluate(()=>setFixtureState(1,'failed'));
     await affected.page.waitForFunction(()=>document.getElementById('start').disabled===false,null,{timeout:14000});
     assert.equal(affected.joins(),2);
-    console.log('PASS one bounded peer-specific rejoin, approval preserved, healthy receiver uninterrupted');
+    console.log('PASS one bounded peer-specific rejoin, approval preserved, healthy receiver uninterrupted, camera track isolated and movable');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

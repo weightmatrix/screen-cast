@@ -1,5 +1,7 @@
 import SwiftUI
-#if os(iOS)
+#if os(macOS)
+import AVFoundation
+#elseif os(iOS)
 import AVKit
 #endif
 
@@ -66,6 +68,9 @@ struct RoomAudioControls: View {
     @State private var output = UserDefaults.standard.string(forKey: "room.outputDevice") ?? ""
     var receiver = false
     var senderMicrophone: Binding<Bool>? = nil
+    #if os(macOS)
+    var senderCamera: CastCamera? = nil
+    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
@@ -101,6 +106,9 @@ struct RoomAudioControls: View {
                 #endif
                 Text("这里控制共用语音的播放；投屏原声由接收页喇叭控制。").font(.caption).foregroundStyle(.secondary)
             }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
+            #if os(macOS)
+            if let senderCamera { CastCameraControls(camera: senderCamera) }
+            #endif
             Button("刷新设备") { audio.refreshDevices() }
             Text("绿色音量图标表示当前音量。多人语音建议使用耳机，避免扬声器回声。").font(.caption).foregroundStyle(.secondary)
             if !audio.error.isEmpty { Text(audio.error).font(.caption).foregroundStyle(.red) }
@@ -108,6 +116,48 @@ struct RoomAudioControls: View {
             .onChange(of: input) { audio.selectInput($0) }.onChange(of: output) { audio.selectOutput($0) }
     }
 }
+
+#if os(macOS)
+private struct CastCameraControls: View {
+    @ObservedObject var camera: CastCamera
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("摄像头").font(.headline)
+            HStack {
+                AudioActionButton(title: camera.sharing ? "摄像头已开启" : "摄像头已关闭", active: camera.sharing) {
+                    camera.setSharing(!camera.sharing)
+                }
+                AudioActionButton(title: camera.testing ? "停止测试" : "测试摄像头", active: camera.testing) {
+                    camera.setTesting(!camera.testing)
+                }
+            }
+            Picker("摄像头设备", selection: $camera.deviceID) {
+                Text("系统默认").tag("")
+                ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+            }.onChange(of: camera.deviceID) { _ in camera.refresh() }
+            if camera.testing { CastCameraPreview(session: camera.session).frame(height: 144) }
+            if !camera.message.isEmpty { Text(camera.message).font(.caption).foregroundStyle(.red) }
+        }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
+            .onDisappear { if camera.testing { camera.setTesting(false) } }
+    }
+}
+
+private struct CastCameraPreview: NSViewRepresentable {
+    let session: AVCaptureSession
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let preview = AVCaptureVideoPreviewLayer(session: session)
+        preview.videoGravity = .resizeAspect
+        view.wantsLayer = true
+        view.layer = preview
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+#endif
 
 struct RoomChatPanel: View {
     @ObservedObject private var room = RoomSession.shared

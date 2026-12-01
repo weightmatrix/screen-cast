@@ -5,6 +5,10 @@ import Network
 import WebRTC
 import ReplayKit
 import VideoToolbox
+#if os(macOS)
+import AVFoundation
+import Combine
+#endif
 
 // Negotiate a screen-sharing H264 level rather than
 // the SDK factory's default level 3.1 (which only permits ~3fps at 4K).
@@ -344,6 +348,85 @@ enum NativeVideo {
         connection.send(content: packet, completion: .idempotent)
     }
 }
+
+#if os(macOS)
+final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    @Published private(set) var sharing = false
+    @Published private(set) var testing = false
+    @Published private(set) var message = ""
+    @Published var deviceID = ""
+    let session = AVCaptureSession()
+    let source = NativeScreenSource()
+    private let queue = DispatchQueue(label: "casting.camera")
+    private var revision = 0
+    private let captureGate = NSLock()
+    private var transmits = false
+
+    override init() {
+        super.init()
+        source.configure(fps: 15, dimension: 640)
+    }
+
+    var devices: [AVCaptureDevice] { AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified).devices }
+
+    @MainActor func setSharing(_ value: Bool) { sharing = value; refresh() }
+    @MainActor func setTesting(_ value: Bool) { testing = value; refresh() }
+    @MainActor func stop() { sharing = false; testing = false; refresh() }
+
+    @MainActor func refresh() {
+        revision += 1
+        let request = revision, wanted = sharing || testing, send = sharing, selection = deviceID
+        message = ""
+        captureGate.lock(); transmits = false; captureGate.unlock()
+        Task { @MainActor [weak self] in
+            var allowed = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+            if wanted && AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                allowed = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            guard let self, self.revision == request else { return }
+            let device = selection.isEmpty ? AVCaptureDevice.default(for: .video) : self.devices.first { $0.uniqueID == selection }
+            let input = wanted && allowed ? device.flatMap { try? AVCaptureDeviceInput(device: $0) } : nil
+            self.queue.async { [weak self] in
+                guard let self else { return }
+                if self.session.isRunning { self.session.stopRunning() }
+                self.session.beginConfiguration()
+                self.session.inputs.forEach { self.session.removeInput($0) }
+                self.session.outputs.forEach { self.session.removeOutput($0) }
+                let output = AVCaptureVideoDataOutput()
+                output.alwaysDiscardsLateVideoFrames = true
+                output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+                let ready: Bool
+                if let input, self.session.canAddInput(input) {
+                    self.session.addInput(input)
+                    ready = self.session.canAddOutput(output)
+                    if ready {
+                        self.session.addOutput(output)
+                        if self.session.canSetSessionPreset(.vga640x480) { self.session.sessionPreset = .vga640x480 }
+                        output.setSampleBufferDelegate(self, queue: self.queue)
+                    }
+                } else { ready = false }
+                self.session.commitConfiguration()
+                if ready { self.session.startRunning() }
+                let running = self.session.isRunning
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.revision == request else { return }
+                    self.captureGate.lock(); self.transmits = send && running; self.captureGate.unlock()
+                    if wanted && !running {
+                        self.sharing = false; self.testing = false
+                        self.message = allowed ? "无法打开所选摄像头" : "请在系统设置中允许摄像头访问"
+                    }
+                }
+            }
+        }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        captureGate.lock(); defer { captureGate.unlock() }
+        guard transmits, let pixel = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        source.append(pixel)
+    }
+}
+#endif
 
 /// Capture once; each PeerConnection has its own encoder and congestion controller.
 final class NativeScreenSource: @unchecked Sendable {
@@ -939,6 +1022,24 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
         if !lines.contains("a=x-touping-audio:split-v1") { lines.insert("a=x-touping-audio:split-v1", at: min(4, lines.count)) }
         return lines.joined(separator: "\r\n")
     }
+    static let cameraTrackID = "touping-camera-v1"
+
+    #if os(macOS)
+    func attachCamera(_ camera: CastCamera) {
+        guard sending, let peer, let mediaFactory else { return }
+        let track = mediaFactory.videoTrack(with: camera.source.source, trackId: Self.cameraTrackID)
+        let options = RTCRtpTransceiverInit()
+        options.direction = .sendOnly
+        let encoding = RTCRtpEncodingParameters()
+        encoding.maxBitrateBps = 250_000
+        encoding.maxFramerate = 15
+        encoding.bitratePriority = 0.25
+        encoding.networkPriority = .low
+        options.sendEncodings = [encoding]
+        _ = peer.addTransceiver(with: track, init: options)
+    }
+    #endif
+
     func offer() { armTimeout(); description(offer: true) }
     private func description(offer: Bool) {
         let completion: (RTCSessionDescription?, Error?) -> Void = { [weak self] sdp, error in
@@ -1369,7 +1470,7 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver, streams: [RTCMediaStream]) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.closed, let track = rtpReceiver.track as? RTCVideoTrack else { return }
+            guard let self, !self.closed, let track = rtpReceiver.track as? RTCVideoTrack, track.trackId != Self.cameraTrackID else { return }
             self.remoteTrack = track; track.add(self)
         }
     }

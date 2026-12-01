@@ -132,6 +132,9 @@ final class CastingServer: ObservableObject {
         startInternet()
     }
     private var internetListener: NWListener?
+    #if os(macOS)
+    let camera = CastCamera()
+    #endif
     let nativeSource: NativeScreenSource
     private var nativePeers: [ObjectIdentifier: NativeVideoPeer] = [:]
     private var internetConnections: Set<ObjectIdentifier> = []
@@ -197,6 +200,9 @@ final class CastingServer: ObservableObject {
         let host = NativeVideoHost(code: accessCode, password: connectionPassword) { [weak self] in
             guard let self else { return NativeVideoPeer(internet: true) }
             let video = NativeVideoPeer(source: self.nativeSource, internet: true, bitrate: self.nativeBitrate, fps: self.nativeFPS)
+            #if os(macOS)
+            video.attachCamera(self.camera)
+            #endif
             self.watch(video, route: "公网入口（待识别）")
             video.onSendingFPS = { [weak self] in self?.onNativeFPS?($0) }
             return video
@@ -366,6 +372,10 @@ final class CastingServer: ObservableObject {
     }
 
     func stop() {
+        #if os(macOS)
+        let camera = camera
+        Task { @MainActor in camera.stop() }
+        #endif
         startGeneration = UUID()
         browserServer?.stop(); browserServer = nil; browserListeningPort = nil
         stopInternet()
@@ -596,6 +606,9 @@ final class CastingServer: ObservableObject {
         let browser = BrowserReceiverServer(port: port + 2000, code: { [weak self] in self?.accessCode ?? "" }, addresses: { Self.localIPs }) { [weak self] in
             guard let self else { return NativeVideoPeer(internet: false) }
             let video = NativeVideoPeer(source: self.nativeSource, internet: false, bitrate: self.nativeBitrate, fps: self.nativeFPS, auditDirect: true)
+            #if os(macOS)
+            video.attachCamera(self.camera)
+            #endif
             self.watch(video, route: "局域网网页")
             video.onSendingFPS = { [weak self] fps in self?.onNativeFPS?(fps) }
             return video

@@ -231,7 +231,7 @@ private struct SessionRow: View {
     private var inlineSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("投屏设置").font(.headline)
-            RoomAudioControls(senderMicrophone: $session.sendsMicrophone)
+            RoomAudioControls(senderMicrophone: $session.sendsMicrophone, senderCamera: session.server.camera)
             AudioActionButton(title: session.showsCursor ? "光标已开启" : "光标已关闭", active: session.showsCursor) { session.showsCursor.toggle() }
             Divider()
             AudioActionButton(title: session.internetEnabled ? "公网ip直连已开启" : "公网ip直连已关闭", active: session.internetEnabled) { session.internetEnabled.toggle() }
