@@ -164,7 +164,7 @@ struct CastCameraControls: View {
 }
 
 #if os(macOS)
-private struct CastCameraPreview: NSViewRepresentable {
+struct CastCameraPreview: NSViewRepresentable {
     let session: AVCaptureSession
 
     func makeNSView(context: Context) -> NSView {
@@ -179,7 +179,7 @@ private struct CastCameraPreview: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 #else
-private struct CastCameraPreview: UIViewRepresentable {
+struct CastCameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
 
     final class PreviewView: UIView {

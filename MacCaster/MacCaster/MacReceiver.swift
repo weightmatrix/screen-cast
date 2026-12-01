@@ -429,6 +429,9 @@ final class MacReceiverClient: ObservableObject {
     @Published private(set) var connectionInfo: PeerDiagnostic?
     @Published private(set) var lastConnectionInfo: PeerDiagnostic?
     @Published private(set) var lastConnectionFrames: Int?
+    let camera = CastCamera()
+    @Published private(set) var cameraShareAvailable = false
+    let presenterCamera = PresenterCameraPicture()
     private var nativePeer: NativeVideoPeer?
     private var nativeRoom: NativeVideoRoom?
     private var internetDirect = false
@@ -452,6 +455,15 @@ final class MacReceiverClient: ObservableObject {
 
     private func configureNativePeer(_ video: NativeVideoPeer) {
         nativePeer = video
+        video.receiverCamera = camera
+        video.onCameraShareAvailable = { [weak self, weak video] available in
+            guard let self, self.nativePeer === video else { return }
+            self.cameraShareAvailable = available
+        }
+        video.onViewerCameraFrame = { [weak self, weak video] frame in
+            guard let self, self.nativePeer === video else { return }
+            self.presenterCamera.show(frame)
+        }
         updateAudio()
         video.recordPlayback { [weak recorder] samples, time in recorder?.appendAudio(samples, time: time) }
         video.onDiagnostic = { [weak self, weak video] value in
@@ -619,6 +631,10 @@ final class MacReceiverClient: ObservableObject {
     func disconnect(userInitiated: Bool = true) {
         DiagLog.log("Receive", "disconnect userInitiated=\(userInitiated) frames=\(frameCount)")
         RoomAudioSettings.shared.setMicrophone(false)
+        cameraShareAvailable = false
+        presenterCamera.clear()
+        let camera = camera
+        DispatchQueue.main.async { camera.stop() }
         waitingForApproval = false
         if userInitiated { autoConnectStarted = true; recovery.stop() }
         recorder.endSegment()
@@ -694,7 +710,7 @@ final class MacReceiverClient: ObservableObject {
         video.connectionOrigin = internetDirect ? .appPublicIP : (lastMatchCode == nil ? .appLocalIP : .appLocalCode)
         configureNativePeer(video)
         video.sendSignal = { [weak conn] object in if let conn { NativeVideo.send(object, over: conn) } }
-        var hello: [String: Any] = ["type":"hello", "version":3]
+        var hello: [String: Any] = ["type":"hello", "version":3, "camera":true]
         if let auditID = video.directAudit?.sessionID { hello["audit_session"] = auditID }
         NativeVideo.send(hello, over: conn)
         sendScreenSize()

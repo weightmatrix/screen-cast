@@ -46,25 +46,7 @@ final class StreamClient: ObservableObject {
     @Published private(set) var lastConnectionFrames: Int?
     let camera = CastCamera()
     @Published private(set) var cameraShareAvailable = false
-    @Published private(set) var presenterCamera: CGImage?
-    private var presenterCameraExpiry: DispatchWorkItem?
-    private var lastPresenterCameraFrame = -Double.infinity
-
-    private func checkPresenterCameraExpiry() {
-        guard presenterCameraExpiry == nil else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.presenterCameraExpiry = nil
-            if ProcessInfo.processInfo.systemUptime - self.lastPresenterCameraFrame >= 3 {
-                self.presenterCamera = nil
-            } else {
-                self.checkPresenterCameraExpiry()
-            }
-        }
-        presenterCameraExpiry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
-    }
-
+    let presenterCamera = PresenterCameraPicture()
     private var nativePeer: NativeVideoPeer?
     private var nativeRoom: NativeVideoRoom?
     private var internetDirect = false
@@ -112,9 +94,7 @@ final class StreamClient: ObservableObject {
         }
         video.onViewerCameraFrame = { [weak self, weak video] frame in
             guard let self, self.nativePeer === video else { return }
-            self.presenterCamera = frame
-            self.lastPresenterCameraFrame = ProcessInfo.processInfo.systemUptime
-            self.checkPresenterCameraExpiry()
+            self.presenterCamera.show(frame)
         }
         updateAudio()
         video.onDiagnostic = { [weak self, weak video] value in
@@ -303,7 +283,7 @@ final class StreamClient: ObservableObject {
         ConnectionDiag.shared.log("disconnect userInitiated=\(userInitiated) frames=\(frameCount)")
         RoomAudioSettings.shared.setMicrophone(false)
         cameraShareAvailable = false
-        presenterCameraExpiry?.cancel(); presenterCameraExpiry = nil; presenterCamera = nil
+        presenterCamera.clear()
         let camera = camera
         DispatchQueue.main.async { camera.stop() }
         waitingForApproval = false

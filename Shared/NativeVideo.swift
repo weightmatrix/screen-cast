@@ -782,10 +782,8 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     private var viewerCameraRenderer: ViewerCameraRenderer?
     var onViewerCameraFrame: ((CGImage) -> Void)?
     private var incomingCameraMID: String?
-    #if os(iOS)
     var receiverCamera: CastCamera?
     var onCameraShareAvailable: ((Bool) -> Void)?
-    #endif
     private var sender: RTCRtpSender?
     private var candidates: [RTCIceCandidate] = []
     private var remoteSet = false
@@ -1160,7 +1158,6 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                             transceiver.setDirection(.sendRecv, error: &directionError)
                             if directionError != nil { self.fail("无法启用双向音频轨道"); return }
                         }
-                        #if os(iOS)
                         if let camera = self.receiverCamera, let factory = self.mediaFactory,
                            let mid = self.incomingCameraMID,
                            let transceiver = self.peer?.transceivers.first(where: { $0.mediaType == .video && $0.mid == mid }) {
@@ -1177,7 +1174,6 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                                 self.onCameraShareAvailable?(true)
                             }
                         }
-                        #endif
                         self.description(offer: false)
                     }
                 }

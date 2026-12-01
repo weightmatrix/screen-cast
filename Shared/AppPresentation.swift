@@ -394,27 +394,134 @@ struct ReceiverAudioControls: View {
     @ObservedObject private var audio = RoomAudioSettings.shared
     @ObservedObject private var room = RoomSession.shared
     @Binding var sound: Bool
+    let camera: CastCamera
+    let canShareCamera: Bool
     @State private var inputDevices = false
     @State private var outputDevices = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("话筒").font(.caption).frame(width: 30, alignment: .leading)
+                Text("话筒").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
                 AudioActionButton(title: audio.microphoneEnabled ? "话筒已开启" : "话筒已关闭", active: audio.microphoneEnabled) { audio.setReceiverMicrophone(!audio.microphoneEnabled) }.disabled(!room.receiverCanSpeak)
                 AudioActionButton(title: audio.testing ? "停止测试" : "测试话筒", active: audio.testing) { audio.setTesting(!audio.testing) }
                 CompactAudioButton(kind: .devices, title: "选择话筒设备") { inputDevices = true }
                     .popover(isPresented: $inputDevices) { AudioDeviceSelectionPanel(input: true) }
             }
             HStack(spacing: 8) {
-                Text("喇叭").font(.caption).frame(width: 30, alignment: .leading)
+                Text("喇叭").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
                 AudioActionButton(title: sound ? "声音已开启" : "声音已关闭", active: sound) { sound.toggle() }
                 AudioActionButton(title: "测试喇叭", active: false) { audio.testSpeaker() }
                 CompactAudioButton(kind: .devices, title: "选择喇叭设备") { outputDevices = true }
                     .popover(isPresented: $outputDevices) { AudioDeviceSelectionPanel(input: false) }
             }
+            ReceiverCameraRow(camera: camera, canShare: canShareCamera)
             if !room.receiverCanSpeak { Text("连接就绪后可开启话筒；测试和设备选择无需连接。").font(.caption).foregroundStyle(.secondary) }
             if !audio.error.isEmpty { Text(audio.error).font(.caption).foregroundStyle(.red) }
         }.onAppear { audio.beginMetering() }.onDisappear { audio.setTesting(false) }
+    }
+}
+
+private struct ReceiverCameraRow: View {
+    @ObservedObject var camera: CastCamera
+    let canShare: Bool
+    @State private var devices = false
+    @State private var preview = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("摄像头").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
+            AudioActionButton(title: camera.sharing ? "视频已开启" : "视频已关闭", active: camera.sharing) {
+                camera.setSharing(!camera.sharing)
+            }.disabled(!canShare && !camera.sharing)
+                .help(canShare ? "向投送者分享摄像头" : "连接支持摄像头的投送端后可开启")
+            AudioActionButton(title: camera.testing ? "停止测试" : "测试视频", active: camera.testing) {
+                preview.toggle()
+            }
+            .popover(isPresented: $preview, attachmentAnchor: .rect(.bounds)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    CastCameraPreview(session: camera.session).frame(width: 220, height: 150)
+                    if !camera.message.isEmpty { Text(camera.message).font(.caption).foregroundStyle(.red) }
+                    Button("关闭预览") { preview = false }
+                }.padding(12)
+                    .onAppear { camera.setTesting(true) }
+                    .onDisappear { if camera.testing { camera.setTesting(false) } }
+            }
+            CompactAudioButton(kind: .devices, title: "选择摄像头设备") { devices = true }
+                .popover(isPresented: $devices) {
+                    CameraDeviceSelectionPanel(camera: camera)
+                }
+        }
+        if !camera.message.isEmpty && !preview { Text(camera.message).font(.caption).foregroundStyle(.red) }
+    }
+}
+
+private struct CameraDeviceSelectionPanel: View {
+    @ObservedObject var camera: CastCamera
+
+    var body: some View {
+        Picker("摄像头设备", selection: $camera.deviceID) {
+            Text("系统默认").tag("")
+            ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+        }.padding()
+            .onCompatibleChange(of: camera.deviceID) { _ in camera.refresh() }
+    }
+}
+
+final class PresenterCameraPicture: ObservableObject {
+    @Published private(set) var frame: CGImage?
+    private var expiry: DispatchWorkItem?
+    private var lastFrame = -Double.infinity
+
+    func show(_ frame: CGImage) {
+        self.frame = frame
+        lastFrame = ProcessInfo.processInfo.systemUptime
+        scheduleExpiry()
+    }
+
+    func clear() {
+        expiry?.cancel()
+        expiry = nil
+        frame = nil
+    }
+
+    private func scheduleExpiry() {
+        guard expiry == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.expiry = nil
+            if ProcessInfo.processInfo.systemUptime - self.lastFrame >= 3 {
+                self.frame = nil
+            } else {
+                self.scheduleExpiry()
+            }
+        }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+}
+
+struct PresenterCameraOverlay: View {
+    @ObservedObject var picture: PresenterCameraPicture
+    @State private var offset: CGSize = .zero
+    @GestureState private var dragging: CGSize = .zero
+
+    var body: some View {
+        if let frame = picture.frame {
+            GeometryReader { geo in
+                Image(decorative: frame, scale: 1)
+                    .resizable().scaledToFit()
+                    .frame(width: min(geo.size.width * 0.28, 200), height: min(geo.size.height * 0.3, 150))
+                    .background(.black, in: RoundedRectangle(cornerRadius: 8))
+                    .offset(x: offset.width + dragging.width, y: offset.height + dragging.height)
+                    .gesture(DragGesture().updating($dragging) { value, state, _ in state = value.translation }
+                        .onEnded { value in
+                            offset.width = min(0, max(-geo.size.width * 0.65, offset.width + value.translation.width))
+                            offset.height = min(0, max(-geo.size.height * 0.60, offset.height + value.translation.height))
+                        })
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
     }
 }
 
@@ -660,11 +767,16 @@ struct SenderAudioQuickControls: View {
 #if os(macOS)
 struct CameraQuickControl: View {
     @ObservedObject var camera: CastCamera
+    @State private var devices = false
 
     var body: some View {
-        CompactAudioButton(kind: .camera, title: camera.sharing ? "关闭摄像头" : "开启摄像头",
-                           active: camera.sharing, showsOff: !camera.sharing) {
-            camera.setSharing(!camera.sharing)
+        HStack(spacing: 7) {
+            CompactAudioButton(kind: .camera, title: camera.sharing ? "关闭摄像头" : "开启摄像头",
+                               active: camera.sharing, showsOff: !camera.sharing) {
+                camera.setSharing(!camera.sharing)
+            }
+            CompactAudioButton(kind: .devices, title: "选择摄像头设备") { devices = true }
+                .popover(isPresented: $devices) { CameraDeviceSelectionPanel(camera: camera) }
         }
     }
 }

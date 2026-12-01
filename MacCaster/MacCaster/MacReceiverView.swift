@@ -28,6 +28,8 @@ struct MacReceiverView: View {
             MacStreamImageView(decoder: client.decoder)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            if !drawerOpen { PresenterCameraOverlay(picture: client.presenterCamera) }
+
             if drawerOpen {
                 Color.black.opacity(0.35)
                     .onTapGesture { closeDrawer() }
@@ -135,7 +137,8 @@ struct MacReceiverView: View {
                             TextField("告诉投送者你是谁（最多200字）", text: $formMemory.application).textFieldStyle(.roundedBorder)
                         }.frame(maxWidth: .infinity)
                     }
-                    ReceiverAudioControls(sound: Binding(get: { client.receivesPageAudio || client.receivesMicrophone }, set: { client.receivesPageAudio = $0; client.receivesMicrophone = $0 }))
+                    ReceiverAudioControls(sound: Binding(get: { client.receivesPageAudio || client.receivesMicrophone }, set: { client.receivesPageAudio = $0; client.receivesMicrophone = $0 }),
+                                          camera: client.camera, canShareCamera: isConnected && client.cameraShareAvailable)
                     HStack {
                         Button("连接", action: toggleConnection).disabled(isConnected || client.status == .connecting || !client.recoveryMessage.isEmpty)
                         Button("断开") { client.disconnect() }.disabled(!isConnected && client.status != .connecting && client.recoveryMessage.isEmpty)
