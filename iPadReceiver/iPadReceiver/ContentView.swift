@@ -19,6 +19,8 @@ struct ContentView: View {
     @AppStorage("room.nickname") private var nickname = ""
     @StateObject private var formMemory = ReceiverFormMemory()
     @State private var drawerOpen = true
+    @State private var cameraOffset: CGSize = .zero
+    @GestureState private var cameraDrag: CGSize = .zero
     @State private var autoSearchTimer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
     @ObservedObject private var diag = ConnectionDiag.shared
 
@@ -35,6 +37,20 @@ struct ContentView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
 
+                if let frame = client.presenterCamera, !drawerOpen {
+                    Image(decorative: frame, scale: 1)
+                        .resizable().scaledToFit()
+                        .frame(width: min(geo.size.width * 0.28, 200), height: min(geo.size.height * 0.3, 150))
+                        .background(.black, in: RoundedRectangle(cornerRadius: 8))
+                        .offset(x: cameraOffset.width + cameraDrag.width, y: cameraOffset.height + cameraDrag.height)
+                        .gesture(DragGesture().updating($cameraDrag) { value, state, _ in state = value.translation }
+                            .onEnded { value in
+                                cameraOffset.width = min(0, max(-geo.size.width * 0.65, cameraOffset.width + value.translation.width))
+                                cameraOffset.height = min(0, max(-geo.size.height * 0.60, cameraOffset.height + value.translation.height))
+                            })
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
                 if client.status == .connecting {
                     ProgressView("等待首帧画面…").padding(24)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
@@ -188,6 +204,7 @@ struct ContentView: View {
                         }.frame(maxWidth: .infinity)
                     }
                     ReceiverAudioControls(sound: Binding(get: { client.receivesPageAudio || client.receivesMicrophone }, set: { client.receivesPageAudio = $0; client.receivesMicrophone = $0 }))
+                    CastCameraControls(camera: client.camera, previewOnly: false, canShare: isConnected && client.cameraShareAvailable)
                     HStack {
                         Button("连接", action: toggleConnection).disabled(isConnected || client.status == .connecting || !client.recoveryMessage.isEmpty)
                         Button("断开") { client.disconnect() }.disabled(!isConnected && client.status != .connecting && client.recoveryMessage.isEmpty)

@@ -23,6 +23,7 @@ struct iPadReceiverApp: App {
 struct RootView: View {
     @AppStorage("appMode") private var appMode = ""
     @State private var showSettings = false
+    @StateObject private var settingsCamera = CastCamera()
     @AppStorage(AppSkin.key) private var skin = "victorian"
     @AppStorage(AppLanguage.storageKey) private var language = AppLanguage.system.rawValue
     var body: some View {
@@ -51,7 +52,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $showSettings) {
             NavigationView {
-                Form { Section("皮肤") { AppSkinPicker(); if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") } }; Section("语言") { AppLanguagePicker() }; RoomPreferences(); Section("声音设备与测试") { RoomAudioControls(receiver: appMode == "receive") } }
+                Form { Section("皮肤") { AppSkinPicker(); if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") } }; Section("语言") { AppLanguagePicker() }; RoomPreferences(); Section("声音、视频设备与测试") { RoomAudioControls(receiver: appMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true) } }
                     .appSettingsPaper()
                     .navigationTitle("设置")
                     .toolbar { ToolbarItem(placement: .confirmationAction) {

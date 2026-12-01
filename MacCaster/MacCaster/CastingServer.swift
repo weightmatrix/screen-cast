@@ -577,6 +577,9 @@ final class CastingServer: ObservableObject {
                     let auditID = suppliedAuditID.flatMap { $0.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil ? $0 : nil }
                     let video = NativeVideoPeer(source: nativeSource, internet: internetConnections.contains(key), bitrate: nativeBitrate, fps: nativeFPS,
                                                 auditDirect: true, auditSessionID: auditID)
+                    #if os(macOS)
+                    if object["camera"] as? Bool == true { video.attachCamera(camera) }
+                    #endif
                     nativePeers[key] = video
                     watch(video, route: internetConnections.contains(key) ? "app公网直连" : "app局域网接入")
                     video.onSendingFPS = { [weak self] fps in self?.onNativeFPS?(fps) }

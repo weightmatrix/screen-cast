@@ -1,7 +1,6 @@
 import SwiftUI
-#if os(macOS)
 import AVFoundation
-#elseif os(iOS)
+#if os(iOS)
 import AVKit
 #endif
 
@@ -82,10 +81,8 @@ struct RoomAudioControls: View {
     @State private var output = UserDefaults.standard.string(forKey: "room.outputDevice") ?? ""
     var receiver = false
     var senderMicrophone: Binding<Bool>? = nil
-    #if os(macOS)
     var senderCamera: CastCamera? = nil
     var cameraPreviewOnly = false
-    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
@@ -121,9 +118,7 @@ struct RoomAudioControls: View {
                 #endif
                 Text("这里控制共用语音的播放；投屏原声由接收页喇叭控制。").font(.caption).foregroundStyle(.secondary)
             }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
-            #if os(macOS)
             if let senderCamera { CastCameraControls(camera: senderCamera, previewOnly: cameraPreviewOnly) }
-            #endif
             Button("刷新设备") { audio.refreshDevices() }
             Text("绿色音量图标表示当前音量。多人语音建议使用耳机，避免扬声器回声。").font(.caption).foregroundStyle(.secondary)
             if !audio.error.isEmpty { Text(audio.error).font(.caption).foregroundStyle(.red) }
@@ -132,10 +127,10 @@ struct RoomAudioControls: View {
     }
 }
 
-#if os(macOS)
-private struct CastCameraControls: View {
+struct CastCameraControls: View {
     @ObservedObject var camera: CastCamera
     let previewOnly: Bool
+    var canShare = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -147,7 +142,7 @@ private struct CastCameraControls: View {
                 if !previewOnly {
                     AudioActionButton(title: camera.sharing ? "摄像头已开启" : "摄像头已关闭", active: camera.sharing) {
                         camera.setSharing(!camera.sharing)
-                    }
+                    }.disabled(!canShare && !camera.sharing)
                 }
                 AudioActionButton(title: camera.testing ? "停止测试" : "测试摄像头", active: camera.testing) {
                     camera.setTesting(!camera.testing)
@@ -156,15 +151,19 @@ private struct CastCameraControls: View {
             Picker("摄像头设备", selection: $camera.deviceID) {
                 Text("系统默认").tag("")
                 ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
-            }.onChange(of: camera.deviceID) { camera.refresh() }
+            }.onCompatibleChange(of: camera.deviceID) { _ in camera.refresh() }
             if camera.testing { CastCameraPreview(session: camera.session).frame(height: 144) }
-            if previewOnly { Text("在各投屏卡片开启摄像头分享。").font(.caption).foregroundStyle(.secondary) }
+            if previewOnly || !canShare {
+                Text("连接支持摄像头的投送端后，可开启摄像头分享。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !camera.message.isEmpty { Text(camera.message).font(.caption).foregroundStyle(.red) }
         }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
             .onDisappear { if camera.testing { camera.setTesting(false) } }
     }
 }
 
+#if os(macOS)
 private struct CastCameraPreview: NSViewRepresentable {
     let session: AVCaptureSession
 
@@ -178,6 +177,24 @@ private struct CastCameraPreview: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) {}
+}
+#else
+private struct CastCameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+
+    func makeUIView(context: Context) -> PreviewView {
+        let view = PreviewView()
+        view.previewLayer.videoGravity = .resizeAspect
+        view.previewLayer.session = session
+        return view
+    }
+
+    func updateUIView(_ view: PreviewView, context: Context) {}
 }
 #endif
 

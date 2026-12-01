@@ -203,7 +203,7 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
             guard input == nil || roomPeer != nil else { return }
             #if os(iOS)
             do {
-                try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+                try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
                 try AVAudioSession.sharedInstance().setActive(true)
             } catch { PerformanceDisk.shared.write("audio.playback sessionError=\(error)"); DispatchQueue.main.async { RoomAudioSettings.shared.error = "系统声音路由不可用" }; return }
             #endif

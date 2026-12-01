@@ -120,7 +120,7 @@ final class RoomAudioSettings: ObservableObject {
             do {
                 #if os(iOS)
                 let audio = AVAudioSession.sharedInstance()
-                try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+                try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
                 try audio.setActive(true)
                 try audio.setPreferredInput(inputID.isEmpty ? nil : audio.availableInputs?.first { $0.uid == inputID })
                 let device = AVCaptureDevice.default(for: .audio)
@@ -170,7 +170,7 @@ final class RoomAudioSettings: ObservableObject {
         hostPlaybackUsers.insert(peer)
         guard hostEngine == nil, let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1) else { return }
         #if os(iOS)
-        do { try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth]); try AVAudioSession.sharedInstance().setActive(true) }
+        do { try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP]); try AVAudioSession.sharedInstance().setActive(true) }
         catch { self.error = "共用语音播放路由不可用"; return }
         #endif
         let engine = AVAudioEngine()

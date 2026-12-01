@@ -5,10 +5,8 @@ import Network
 import WebRTC
 import ReplayKit
 import VideoToolbox
-#if os(macOS)
 import AVFoundation
 import Combine
-#endif
 
 // Negotiate a screen-sharing H264 level rather than
 // the SDK factory's default level 3.1 (which only permits ~3fps at 4K).
@@ -329,11 +327,7 @@ enum NativeVideo {
             "WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:100",
             "WebRTC-Video-Pacing": "factor:1.1,max_delay:60ms"
         ]
-        #if os(macOS)
         ToupingInitializeWebRTCFieldTrials(trials)
-        #else
-        RTCInitFieldTrialDictionary(trials)
-        #endif
         _ = logger
         RTCInitializeSSL()
         RTCSetMinDebugLogLevel(.error)
@@ -354,7 +348,6 @@ enum NativeVideo {
     }
 }
 
-#if os(macOS)
 private final class ViewerCameraRenderer: NSObject, RTCVideoRenderer, @unchecked Sendable {
     private let context = CIContext()
     private let lock = NSLock()
@@ -404,7 +397,15 @@ final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
         source.configure(fps: 15, dimension: 640)
     }
 
-    var devices: [AVCaptureDevice] { AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified).devices }
+    var devices: [AVCaptureDevice] {
+        var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+        #if os(macOS)
+        types.append(.external)
+        #else
+        if #available(iOS 17, *) { types.append(.external) }
+        #endif
+        return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
+    }
 
     @MainActor func setSharing(_ value: Bool) { sharing = value; refresh() }
     @MainActor func setTesting(_ value: Bool) { testing = value; refresh() }
@@ -469,7 +470,6 @@ final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
         source.append(pixel)
     }
 }
-#endif
 
 /// Capture once; each PeerConnection has its own encoder and congestion controller.
 final class NativeScreenSource: @unchecked Sendable {
@@ -777,11 +777,14 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     private var diagnostics: RTCDataChannel?
     private var lastRemoteStat = 0.0
     private var remoteTrack: RTCVideoTrack?
-    #if os(macOS)
     private var cameraTransceiver: RTCRtpTransceiver?
     private var viewerCameraTrack: RTCVideoTrack?
     private var viewerCameraRenderer: ViewerCameraRenderer?
     var onViewerCameraFrame: ((CGImage) -> Void)?
+    private var incomingCameraMID: String?
+    #if os(iOS)
+    var receiverCamera: CastCamera?
+    var onCameraShareAvailable: ((Bool) -> Void)?
     #endif
     private var sender: RTCRtpSender?
     private var candidates: [RTCIceCandidate] = []
@@ -1135,6 +1138,13 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                 fail("对端未使用原生视频协议，请更新两端"); return
             }
             let offer = object["type"] as? String == "offer"
+            if offer && !sending {
+                let camera = sdp.components(separatedBy: "\r\nm=").first { section in
+                    section.hasPrefix("video ") && section.contains("a=x-touping-camera:1\r\n")
+                }
+                incomingCameraMID = camera?.components(separatedBy: "\r\n")
+                    .first { $0.hasPrefix("a=mid:") }.map { String($0.dropFirst(6)) }
+            }
             peer?.setRemoteDescription(RTCSessionDescription(type: offer ? .offer : .answer, sdp: sdp)) { [weak self] error in
                 DispatchQueue.main.async {
                     guard let self, !self.closed else { return }
@@ -1150,6 +1160,24 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                             transceiver.setDirection(.sendRecv, error: &directionError)
                             if directionError != nil { self.fail("无法启用双向音频轨道"); return }
                         }
+                        #if os(iOS)
+                        if let camera = self.receiverCamera, let factory = self.mediaFactory,
+                           let mid = self.incomingCameraMID,
+                           let transceiver = self.peer?.transceivers.first(where: { $0.mediaType == .video && $0.mid == mid }) {
+                            var error: NSError?
+                            transceiver.setDirection(.sendRecv, error: &error)
+                            if error == nil {
+                                transceiver.sender.track = factory.videoTrack(with: camera.source.source, trackId: "touping-viewer-camera-v1")
+                                let parameters = transceiver.sender.parameters
+                                for encoding in parameters.encodings {
+                                    encoding.maxBitrateBps = 250_000
+                                    encoding.maxFramerate = 15
+                                }
+                                transceiver.sender.parameters = parameters
+                                self.onCameraShareAvailable?(true)
+                            }
+                        }
+                        #endif
                         self.description(offer: false)
                     }
                 }
@@ -1175,10 +1203,8 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
         timeout?.cancel(); statsWork?.cancel(); firstFrameWork?.cancel(); disconnectedWork?.cancel()
         renderLock.lock(); renderClosed = true; imageHandler = nil; renderLock.unlock()
         remoteTrack?.remove(self); remoteTrack = nil
-        #if os(macOS)
         if let viewerCameraRenderer { viewerCameraTrack?.remove(viewerCameraRenderer) }
         viewerCameraTrack = nil; viewerCameraRenderer = nil
-        #endif
         RoomSession.shared.detach(diagnosticID)
         conversation?.delegate = nil; conversation?.close(); conversation = nil
         diagnostics?.delegate = nil; diagnostics?.close(); diagnostics = nil
@@ -1531,10 +1557,12 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver, streams: [RTCMediaStream]) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.closed, let track = rtpReceiver.track as? RTCVideoTrack, track.trackId != Self.cameraTrackID else { return }
-            if self.sending {
-                #if os(macOS)
-                guard let camera = self.cameraTransceiver, camera.receiver.receiverId == rtpReceiver.receiverId else { return }
+            guard let self, !self.closed, let track = rtpReceiver.track as? RTCVideoTrack else { return }
+            let isCamera = track.trackId == Self.cameraTrackID ||
+                self.cameraTransceiver?.receiver.receiverId == rtpReceiver.receiverId ||
+                self.peer?.transceivers.contains { $0.receiver.receiverId == rtpReceiver.receiverId && $0.mid == self.incomingCameraMID } == true
+            if isCamera {
+                guard self.onViewerCameraFrame != nil else { return }
                 if let old = self.viewerCameraRenderer { self.viewerCameraTrack?.remove(old) }
                 let renderer = ViewerCameraRenderer { [weak self] frame in
                     guard let self, !self.closed else { return }
@@ -1543,9 +1571,9 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                 self.viewerCameraTrack = track
                 self.viewerCameraRenderer = renderer
                 track.add(renderer)
-                #endif
                 return
             }
+            guard !self.sending else { return }
             self.remoteTrack = track; track.add(self)
         }
     }

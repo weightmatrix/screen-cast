@@ -56,8 +56,9 @@ final class LocalLessonRecorder: ObservableObject, @unchecked Sendable {
     private let lock = NSLock()
     private var accepting = false
     private var generation = UUID()
-    private let videoSlots = DispatchSemaphore(value: 2)
-    private let audioSlots = DispatchSemaphore(value: 8)
+    private enum Media { case video, audio }
+    private var pendingVideo = 0
+    private var pendingAudio = 0
     private let context = CIContext(options: [.cacheIntermediates: false])
     private var segment: Segment?
     private var outputFolder: URL?
@@ -189,10 +190,32 @@ final class LocalLessonRecorder: ObservableObject, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return generation == token
     }
+    private func reserve(_ media: Media) -> UUID? {
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        guard accepting else { return nil }
+        switch media {
+        case .video:
+            guard pendingVideo < 2 else { return nil }
+            pendingVideo += 1
+        case .audio:
+            guard pendingAudio < 8 else { return nil }
+            pendingAudio += 1
+        }
+        return generation
+    }
+    private func release(_ media: Media) {
+        lock.withLock {
+            switch media {
+            case .video: pendingVideo -= 1
+            case .audio: pendingAudio -= 1
+            }
+        }
+    }
     func appendVideo(_ image: CIImage, time: Double = CACurrentMediaTime()) {
-        guard let token = ticket(), videoSlots.wait(timeout: .now()) == .success else { return }
+        guard let token = reserve(.video) else { return }
         queue.async {
-            defer { self.videoSlots.signal() }
+            defer { self.release(.video) }
             guard self.valid(token), let folder = self.outputFolder, time - self.lastVideoTime >= 1.0 / 30 else { return }
             do {
                 let extent = image.extent
@@ -243,9 +266,9 @@ final class LocalLessonRecorder: ObservableObject, @unchecked Sendable {
     }
 
     func appendAudio(_ samples: [Float], time: Double) {
-        guard let token = ticket(), !samples.isEmpty, audioSlots.wait(timeout: .now()) == .success else { return }
+        guard !samples.isEmpty, let token = reserve(.audio) else { return }
         queue.async {
-            defer { self.audioSlots.signal() }
+            defer { self.release(.audio) }
             guard self.valid(token), let segment = self.segment, segment.writer.status == .writing,
                   segment.audio.isReadyForMoreMediaData, time >= segment.started, time > segment.audioTime else { return }
             var description = AudioStreamBasicDescription(mSampleRate: 48000, mFormatID: kAudioFormatLinearPCM,
