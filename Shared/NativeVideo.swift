@@ -324,11 +324,16 @@ enum NativeVideo {
     static let initialize: Void = {
         // These parameters are verified against the pinned M156 binary/source.
         // Apply before creating any WebRTC object. The ObjC factory does not yet expose per-factory trials.
-        RTCInitFieldTrialDictionary([
+        let trials = [
             "WebRTC-ForcePlayoutDelay": "min_ms:0,max_ms:100",
             "WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:100",
             "WebRTC-Video-Pacing": "factor:1.1,max_delay:60ms"
-        ])
+        ]
+        #if os(macOS)
+        ToupingInitializeWebRTCFieldTrials(trials)
+        #else
+        RTCInitFieldTrialDictionary(trials)
+        #endif
         _ = logger
         RTCInitializeSSL()
         RTCSetMinDebugLogLevel(.error)
