@@ -57,7 +57,7 @@ struct MacReceiverView: View {
                             value.translation.width < -60 { closeDrawer() }
                 }
         )
-        .onChange(of: credentialTarget) { value in formMemory.select(value) }
+        .onChange(of: credentialTarget) { _, value in formMemory.select(value) }
         .onAppear {
             formMemory.select(credentialTarget)
             if nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { nickname = RoomSession.shared.nickname }
@@ -74,7 +74,7 @@ struct MacReceiverView: View {
             let p = UInt16(portText) ?? 8318
             client.autoSearch(mode: connectMode, host: host, port: p, code: matchCode)
         }
-        .onChange(of: isConnected) { connected in
+        .onChange(of: isConnected) { _, connected in
             if connected { closeDrawer() } else { openDrawer() }
         }
         .onDisappear { RoomAudioSettings.shared.setMicrophone(false); client.disconnect(); client.recorder.stop() }
@@ -109,7 +109,7 @@ struct MacReceiverView: View {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("昵称·选填").font(.caption)
-                            TextField("你的名字", text: $nickname).textFieldStyle(.roundedBorder).onChange(of: nickname) { _ in RoomSession.shared.refreshNickname() }
+                            TextField("你的名字", text: $nickname).textFieldStyle(.roundedBorder).onChange(of: nickname) { RoomSession.shared.refreshNickname() }
                         }.frame(maxWidth: .infinity)
                         VStack(alignment: .leading, spacing: 6) {
                             if connectMode == "ip" || connectMode == "wanIP" {

@@ -5,6 +5,20 @@ import AVFoundation
 import AVKit
 #endif
 
+extension View {
+    @ViewBuilder func onCompatibleChange<Value: Equatable>(of value: Value, perform action: @escaping (Value) -> Void) -> some View {
+        #if os(macOS)
+        onChange(of: value) { _, newValue in action(newValue) }
+        #else
+        if #available(iOS 17, *) {
+            onChange(of: value) { _, newValue in action(newValue) }
+        } else {
+            onChange(of: value, perform: action)
+        }
+        #endif
+    }
+}
+
 enum ChatCorner: String, CaseIterable, Identifiable {
     case bottomLeft, bottomRight, topLeft, topRight
     var id: String { rawValue }
@@ -22,13 +36,13 @@ struct RoomPreferences: View {
         Section("接入设置") {
             Toggle("允许自动连接", isOn: $autoAllow)
                 .onAppear { syncAutoAllow() }
-                .onChange(of: autoAllow) { _ in syncAutoAllow() }
+                .onCompatibleChange(of: autoAllow) { _ in syncAutoAllow() }
             Text("开启后，密码验证通过的接收者自动获准接入，无需逐个允许。现有连接数量限制仍然有效。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         Section("共用聊天室") {
             TextField("昵称（留空自动分配，最多32字）", text: $nickname)
-                .onChange(of: nickname) { value in
+                .onCompatibleChange(of: nickname) { value in
                     if value.count > 32 { nickname = String(value.prefix(32)) }; RoomSession.shared.refreshNickname()
                 }
             Picker("聊天位置", selection: $corner) {
@@ -113,7 +127,7 @@ struct RoomAudioControls: View {
             Text("绿色音量图标表示当前音量。多人语音建议使用耳机，避免扬声器回声。").font(.caption).foregroundStyle(.secondary)
             if !audio.error.isEmpty { Text(audio.error).font(.caption).foregroundStyle(.red) }
         }.onAppear { audio.beginMetering() }.onDisappear { audio.setTesting(false) }
-            .onChange(of: input) { audio.selectInput($0) }.onChange(of: output) { audio.selectOutput($0) }
+            .onCompatibleChange(of: input) { audio.selectInput($0) }.onCompatibleChange(of: output) { audio.selectOutput($0) }
     }
 }
 
@@ -135,7 +149,7 @@ private struct CastCameraControls: View {
             Picker("摄像头设备", selection: $camera.deviceID) {
                 Text("系统默认").tag("")
                 ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
-            }.onChange(of: camera.deviceID) { _ in camera.refresh() }
+            }.onChange(of: camera.deviceID) { camera.refresh() }
             if camera.testing { CastCameraPreview(session: camera.session).frame(height: 144) }
             if !camera.message.isEmpty { Text(camera.message).font(.caption).foregroundStyle(.red) }
         }.padding(16).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
@@ -176,7 +190,7 @@ struct RoomChatPanel: View {
                         }
                     }
                 }.frame(height: 145)
-                .onChange(of: room.messages.last?.id) { _ in if let id = room.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) } }
+                .onCompatibleChange(of: room.messages.last?.id) { _ in if let id = room.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) } }
             }
             HStack {
                 TextField("输入文字，所有人可见", text: $draft).textFieldStyle(.roundedBorder).onSubmit { send() }

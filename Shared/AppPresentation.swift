@@ -496,7 +496,7 @@ struct CopyConnectionReport: View {
         }
         .help("复制脱敏摘要，供手动分享")
         .onAppear { remember(stage) }
-        .onChange(of: stage) { value in remember(value) }
+        .onCompatibleChange(of: stage) { value in remember(value) }
     }
 
     private func remember(_ stage: String) {

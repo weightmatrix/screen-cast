@@ -384,10 +384,16 @@ final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
                 allowed = await AVCaptureDevice.requestAccess(for: .video)
             }
             guard let self, self.revision == request else { return }
-            let device = selection.isEmpty ? AVCaptureDevice.default(for: .video) : self.devices.first { $0.uniqueID == selection }
-            let input = wanted && allowed ? device.flatMap { try? AVCaptureDeviceInput(device: $0) } : nil
+            let authorized = allowed
             self.queue.async { [weak self] in
                 guard let self else { return }
+                let input: AVCaptureDeviceInput?
+                if wanted && authorized {
+                    let device = selection.isEmpty ? AVCaptureDevice.default(for: .video) : self.devices.first { $0.uniqueID == selection }
+                    input = device.flatMap { try? AVCaptureDeviceInput(device: $0) }
+                } else {
+                    input = nil
+                }
                 if self.session.isRunning { self.session.stopRunning() }
                 self.session.beginConfiguration()
                 self.session.inputs.forEach { self.session.removeInput($0) }
@@ -413,7 +419,7 @@ final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
                     self.captureGate.lock(); self.transmits = send && running; self.captureGate.unlock()
                     if wanted && !running {
                         self.sharing = false; self.testing = false
-                        self.message = allowed ? "无法打开所选摄像头" : "请在系统设置中允许摄像头访问"
+                        self.message = authorized ? "无法打开所选摄像头" : "请在系统设置中允许摄像头访问"
                     }
                 }
             }
@@ -1087,7 +1093,7 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                     self.candidates.removeAll()
                     if offer {
                         if !self.sending, let track = self.audioTrack,
-                           let transceiver = self.peer?.transceivers.first(where: { $0.mediaType == .audio && $0.mid != nil }) {
+                           let transceiver = self.peer?.transceivers.first(where: { $0.mediaType == .audio && !$0.mid.isEmpty }) {
                             transceiver.sender.track = track
                             var directionError: NSError?
                             transceiver.setDirection(.sendRecv, error: &directionError)
@@ -1787,10 +1793,10 @@ final class NativeVideoRoom: @unchecked Sendable {
                 if let m = sample(mic, offset: offset) { source.audio.append(m, microphone: true) }
                 offset += 480
                 }
-                if tick == 70 { lock.lock(); captured.removeAll(); lock.unlock() }
+                if tick == 70 { lock.withLock { captured.removeAll() } }
                 try? await Task.sleep(nanoseconds: 10_000_000)
             }
-            lock.lock(); let samples = captured; lock.unlock()
+            let samples = lock.withLock { captured }
             func amplitude(_ hz: Double) -> Double {
                 guard !samples.isEmpty else { return 0 }
                 var total = 0.0, blocks = 0

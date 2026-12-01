@@ -63,7 +63,7 @@ final class RoomAudioSettings: ObservableObject {
     }
     func refreshDevices() {
         #if os(macOS)
-        inputs = AVCaptureDevice.devices(for: .audio).map { RoomAudioDevice(id: $0.uniqueID, name: $0.localizedName) }
+        inputs = Self.macInputs().map { RoomAudioDevice(id: $0.uniqueID, name: $0.localizedName) }
         outputs = Self.macOutputs()
         #else
         inputs = (AVAudioSession.sharedInstance().availableInputs ?? []).map { RoomAudioDevice(id: $0.uid, name: $0.portName) }
@@ -125,7 +125,7 @@ final class RoomAudioSettings: ObservableObject {
                 try audio.setPreferredInput(inputID.isEmpty ? nil : audio.availableInputs?.first { $0.uid == inputID })
                 let device = AVCaptureDevice.default(for: .audio)
                 #else
-                let device = inputID.isEmpty ? AVCaptureDevice.default(for: .audio) : AVCaptureDevice.devices(for: .audio).first { $0.uniqueID == inputID }
+                let device = inputID.isEmpty ? AVCaptureDevice.default(for: .audio) : Self.macInputs().first { $0.uniqueID == inputID }
                 #endif
                 guard let device else { throw NSError(domain: "RoomAudio", code: 1) }
                 let session = AVCaptureSession()
@@ -223,11 +223,16 @@ final class RoomAudioSettings: ObservableObject {
         #endif
     }
     #if os(macOS)
+    private static func macInputs() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
+    }
+
     private static func property(_ device: AudioDeviceID, selector: AudioObjectPropertySelector) -> String {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var value: CFString = "" as CFString, size = UInt32(MemoryLayout<CFString>.size)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return "" }
-        return value as String
+        return value.map { $0.takeRetainedValue() as String } ?? ""
     }
     private static func deviceUID(_ device: AudioDeviceID) -> String { property(device, selector: kAudioDevicePropertyDeviceUID) }
     private static func macOutputIDs() -> [AudioDeviceID] {
