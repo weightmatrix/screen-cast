@@ -19,7 +19,7 @@
   function syncMicrophoneButton() {
     const requested=el('voice-toggle').checked;
     const sending=requested && microphone?.getAudioTracks().some(track=>track.enabled && track.readyState!=='ended' && active?.pc.getSenders().some(sender=>sender.track===track));
-    const button=el('voice-button'), label=sending?'话筒已开启':requested?'话筒待开启':'话筒已关闭';
+    const button=el('voice-button'), label=sending?'话筒已开启':'话筒已关闭';
     controlText(button,label);button.setAttribute('aria-label',label);
     button.setAttribute('title',requested && !sending?'点击取消开启话筒（等待连接或授权）':sending?'点击关闭话筒':'点击开启话筒');
     button.setAttribute('aria-pressed',String(Boolean(sending)));button.setAttribute('data-active',String(Boolean(sending)));
@@ -66,7 +66,7 @@
     context=new (window.AudioContext||window.webkitAudioContext)(); analyser=context.createAnalyser(); analyser.fftSize=256;
     context.createMediaStreamSource(stream).connect(analyser); await context.resume();
     if(meter)clearInterval(meter);
-    meter=setInterval(()=>{const bytes=new Uint8Array(analyser.fftSize);analyser.getByteTimeDomainData(bytes);const peak=Math.max(...Array.from(bytes,x=>Math.abs(x-128)/128));el('mic-fill').style.height=Math.round(peak*100)+'%';},100);
+    meter=setInterval(()=>{const bytes=new Uint8Array(analyser.fftSize);analyser.getByteTimeDomainData(bytes);const peak=Math.max(...Array.from(bytes,x=>Math.abs(x-128)/128));el('mic-fill').style.height=Math.round(Math.min(1,peak*4)*100)+'%';},100);
     await devices(); return stream;
   }
   async function replaceMic() {
@@ -158,7 +158,7 @@
       if(!s.outputContext || !s.outputAnalyser || stream.getAudioTracks().length===0)return;
       s.outputSource?.disconnect();s.outputSource=s.outputContext.createMediaStreamSource(stream);s.outputSource.connect(s.outputAnalyser);
       if(s.outputMeter)clearInterval(s.outputMeter);
-      s.outputMeter=setInterval(()=>{const data=new Uint8Array(s.outputAnalyser.fftSize);s.outputAnalyser.getByteTimeDomainData(data);el('speaker-fill').style.height=(el('video').muted||el('video').paused?0:Math.round(Math.max(...Array.from(data,x=>Math.abs(x-128)/128))*100*el('video').volume))+'%';},100);
+      s.outputMeter=setInterval(()=>{const data=new Uint8Array(s.outputAnalyser.fftSize);s.outputAnalyser.getByteTimeDomainData(data);el('speaker-fill').style.height=(el('video').muted||el('video').paused?0:Math.round(Math.min(1,Math.max(...Array.from(data,x=>Math.abs(x-128)/128))*4*el('video').volume)*100))+'%';},100);
     },
     prepare(s){for(const transceiver of s.pc.getTransceivers())if(transceiver.receiver.track.kind==='audio')transceiver.direction='sendrecv';},
     stop(s){if(active!==s)return;active=null;stopCapture();if(s.outputMeter)clearInterval(s.outputMeter);s.outputContext?.close().catch(()=>{});testing=false;el('voice-test').checked=false;s.chat?.close();el('chat-messages').replaceChildren();notes('已断开，话筒已停止采集。');}

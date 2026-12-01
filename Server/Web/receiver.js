@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 118', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 121', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：118\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：121\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 118\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 121\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -641,10 +641,12 @@
     for (const button of [cameraShare,cameraQuick]) {
       button.disabled = !sender;
       button.setAttribute('aria-pressed',String(cameraMode === 'share'));
-      controlText(button,cameraMode === 'share'?'关闭我的摄像头':'开启我的摄像头');
+      button.setAttribute('data-active',String(cameraMode === 'share'));
+      controlText(button,cameraMode === 'share'?'摄像已开启':'摄像已关闭');
     }
     cameraTest.setAttribute('aria-pressed',String(cameraMode === 'test'));
-    controlText(cameraTest,cameraMode === 'test'?'停止测试':'测试我的摄像头');
+    cameraTest.setAttribute('data-active',String(cameraMode === 'test'));
+    controlText(cameraTest,cameraMode === 'test'?'停止测试':'测试摄像');
   }
   function cameraStatus(text) {
     $('camera-status').textContent = text;
@@ -668,7 +670,7 @@
     cameraStatus('');
     if (mode === 'share' && !sender) return;
     if (!devices?.getUserMedia) {
-      cameraStatus('浏览器需要 HTTPS 才能打开摄像头。请使用投送者提供的公网接收地址。');
+      cameraStatus('浏览器需要 HTTPS 才能打开摄像。请使用投送者提供的公网接收地址。');
       return;
     }
     cameraMode = mode;
@@ -701,13 +703,13 @@
       const selection = cameraDevice.value;
       cameraDevice.replaceChildren(new Option(t('系统默认'),''));
       for (const device of list.filter(device => device.kind === 'videoinput')) {
-        cameraDevice.add(new Option(device.label || '摄像头', device.deviceId));
+        cameraDevice.add(new Option(device.label || '摄像', device.deviceId));
       }
       if (Array.from(cameraDevice.options).some(option => option.value === selection)) cameraDevice.value = selection;
     } catch (_) {
       if (request !== previewRequest) return;
       stopCameraPreview();
-      cameraStatus('无法打开摄像头，请检查设备和浏览器权限。');
+      cameraStatus('无法打开摄像，请检查设备和浏览器权限。');
     }
   }
   cameraTest.onclick = () => cameraMode === 'test' ? stopCameraPreview() : void startCameraPreview('test');

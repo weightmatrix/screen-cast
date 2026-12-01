@@ -457,7 +457,7 @@ final class CastCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
                     self.captureGate.lock(); self.transmits = send && running; self.captureGate.unlock()
                     if wanted && !running {
                         self.sharing = false; self.testing = false
-                        self.message = authorized ? "无法打开所选摄像头" : "请在系统设置中允许摄像头访问"
+                        self.message = authorized ? "无法打开所选摄像设备" : "请在系统设置中允许摄像访问"
                     }
                 }
             }

@@ -23,7 +23,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>用于预览摄像头，并在你开启后向投送者分享画面。</string>
+	<string>用于预览摄像，并在你开启后向投送者分享画面。</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>

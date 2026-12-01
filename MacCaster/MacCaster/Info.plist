@@ -25,7 +25,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>用于预览和分享投屏摄像头小窗。</string>
+	<string>用于预览和分享投屏摄像小窗。</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSMinimumSystemVersion</key>

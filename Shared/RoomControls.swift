@@ -60,17 +60,56 @@ struct RoomPreferences: View {
     }
 }
 
-struct AudioLevelIcon: View {
-    let symbol: String
-    let level: Float
-    var body: some View {
-        Image(systemName: symbol).font(.system(size: 25)).foregroundStyle(.secondary)
-            .overlay(alignment: .bottom) {
-                Image(systemName: symbol).font(.system(size: 25)).foregroundStyle(.green)
-                    .mask(alignment: .bottom) { Rectangle().frame(height: 30 * CGFloat(max(0, min(1, level)))) }
+enum AudioGlyphKind { case microphone, speaker, camera, devices }
+
+/// Monochrome engraved outlines, using the same palette as the ornamental controls.
+struct AudioGlyph: Shape {
+    let kind: AudioGlyphKind
+    var off = false
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        switch kind {
+        case .microphone:
+            path.addRoundedRect(in: CGRect(x: 9, y: 2, width: 6, height: 12), cornerSize: CGSize(width: 3, height: 3))
+            path.move(to: CGPoint(x: 5, y: 10)); path.addCurve(to: CGPoint(x: 19, y: 10), control1: CGPoint(x: 4, y: 22), control2: CGPoint(x: 20, y: 22))
+            path.move(to: CGPoint(x: 12, y: 18)); path.addLine(to: CGPoint(x: 12, y: 22))
+            path.move(to: CGPoint(x: 8, y: 22)); path.addLine(to: CGPoint(x: 16, y: 22))
+        case .speaker:
+            path.move(to: CGPoint(x: 3, y: 9)); path.addLines([CGPoint(x: 7, y: 9), CGPoint(x: 12, y: 4), CGPoint(x: 12, y: 20), CGPoint(x: 7, y: 15), CGPoint(x: 3, y: 15)]); path.closeSubpath()
+            for x: CGFloat in [16, 20] {
+                path.move(to: CGPoint(x: x, y: x == 16 ? 8 : 5))
+                path.addQuadCurve(to: CGPoint(x: x, y: x == 16 ? 16 : 19), control: CGPoint(x: x + 5, y: 12))
             }
-            .frame(width: 34, height: 34)
-            .accessibilityLabel("音量 \(Int(max(0, min(1, level)) * 100))%")
+        case .camera:
+            path.addRoundedRect(in: CGRect(x: 3, y: 6, width: 13, height: 12), cornerSize: CGSize(width: 2, height: 2))
+            path.move(to: CGPoint(x: 16, y: 10))
+            path.addLines([CGPoint(x: 21, y: 7), CGPoint(x: 21, y: 17), CGPoint(x: 16, y: 14)])
+        case .devices:
+            path.addRoundedRect(in: CGRect(x: 3, y: 4, width: 18, height: 14), cornerSize: CGSize(width: 2, height: 2))
+            path.move(to: CGPoint(x: 8, y: 21)); path.addLine(to: CGPoint(x: 16, y: 21))
+            path.move(to: CGPoint(x: 12, y: 18)); path.addLine(to: CGPoint(x: 12, y: 21))
+            for x: CGFloat in [8, 12, 16] { path.addEllipse(in: CGRect(x: x - 0.6, y: 10.4, width: 1.2, height: 1.2)) }
+        }
+        if off && kind != .devices { path.move(to: CGPoint(x: 3, y: 3)); path.addLine(to: CGPoint(x: 21, y: 21)) }
+        return path.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
+    }
+}
+
+struct AudioLevelIcon: View {
+    let kind: AudioGlyphKind
+    let level: Float
+    var size: CGFloat = 25
+
+    var body: some View {
+        let fill = CGFloat(min(1, max(0, level) * 4))
+        let stroke = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+        AudioGlyph(kind: kind).stroke(style: stroke).foregroundStyle(.secondary)
+            .overlay {
+                AudioGlyph(kind: kind).stroke(.green, style: stroke)
+                    .mask(alignment: .bottom) { Rectangle().frame(height: size * fill) }
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
@@ -88,7 +127,7 @@ struct RoomAudioControls: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("话筒").font(.headline)
                 HStack(spacing: 8) {
-                    AudioLevelIcon(symbol: "mic.fill", level: audio.inputLevel)
+                    AudioLevelIcon(kind: .microphone, level: audio.inputLevel).frame(width: 34, height: 34)
                     if let senderMicrophone {
                         AudioActionButton(title: senderMicrophone.wrappedValue ? "话筒已开启" : "话筒已关闭", active: senderMicrophone.wrappedValue) { senderMicrophone.wrappedValue.toggle() }
                     } else if receiver {
@@ -105,7 +144,7 @@ struct RoomAudioControls: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("喇叭").font(.headline)
                 HStack(spacing: 8) {
-                    AudioLevelIcon(symbol: "speaker.wave.2.fill", level: audio.outputLevel)
+                    AudioLevelIcon(kind: .speaker, level: audio.outputLevel).frame(width: 34, height: 34)
                     AudioActionButton(title: audio.receivesVoices ? "声音已开启" : "声音已关闭", active: audio.receivesVoices) { audio.receivesVoices.toggle() }
                     AudioActionButton(title: "测试喇叭", active: false) { audio.testSpeaker() }
                 }
@@ -134,27 +173,27 @@ struct CastCameraControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("摄像头").font(.headline)
+            Text("摄像").font(.headline)
             HStack {
-                Image(systemName: camera.sharing || camera.testing ? "video.fill" : "video.slash.fill")
-                    .font(.system(size: 25)).foregroundStyle(.secondary)
-                    .frame(width: 34, height: 34).accessibilityHidden(true)
+                AudioLevelIcon(kind: .camera, level: 0).frame(width: 34, height: 34)
                 if !previewOnly {
-                    AudioActionButton(title: camera.sharing ? "摄像头已开启" : "摄像头已关闭", active: camera.sharing) {
+                    AudioActionButton(title: camera.sharing ? "摄像已开启" : "摄像已关闭", active: camera.sharing) {
                         camera.setSharing(!camera.sharing)
                     }.disabled(!canShare && !camera.sharing)
                 }
-                AudioActionButton(title: camera.testing ? "停止测试" : "测试摄像头", active: camera.testing) {
+                AudioActionButton(title: camera.testing ? "停止测试" : "测试摄像", active: camera.testing) {
                     camera.setTesting(!camera.testing)
                 }
             }
-            Picker("摄像头设备", selection: $camera.deviceID) {
+            Picker("摄像设备", selection: $camera.deviceID) {
                 Text("系统默认").tag("")
                 ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
             }.onCompatibleChange(of: camera.deviceID) { _ in camera.refresh() }
             if camera.testing { CastCameraPreview(session: camera.session).frame(height: 144) }
-            if previewOnly || !canShare {
-                Text("连接支持摄像头的投送端后，可开启摄像头分享。")
+            if previewOnly {
+                Text("测试画面只在本机显示。").font(.caption).foregroundStyle(.secondary)
+            } else if !canShare {
+                Text("连接支持摄像的投送端后，可开启摄像分享。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !camera.message.isEmpty { Text(camera.message).font(.caption).foregroundStyle(.red) }
@@ -304,10 +343,13 @@ struct AudioActionButton: View {
     let title: String
     let active: Bool
     var symbol: String? = nil
+    var glyph: AudioGlyphKind? = nil
+    var level: Float = 0
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
+                if let glyph { AudioLevelIcon(kind: glyph, level: level, size: 17) }
                 if let symbol { Image(systemName: symbol) }
                 if !title.isEmpty { Text(LocalizedStringKey(title)) }
             }.font(.system(size: 14, weight: .medium))

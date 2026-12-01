@@ -107,7 +107,7 @@ private struct AppearanceSettingsView: View {
                 AppLanguagePicker()
             }
             RoomPreferences()
-            Section("声音、视频设备与测试") {
+            Section("声音、摄像设备与测试") {
                 RoomAudioControls(receiver: activeMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true)
             }
             Section("连接密码") {

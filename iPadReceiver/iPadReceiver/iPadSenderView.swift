@@ -18,6 +18,7 @@ struct iPadSenderView: View {
     @State private var signalPort = 0
     @State private var internetPort = 0
     @State private var browserPort = 0
+    @StateObject private var cameraTest = CastCamera()
     @State private var pageAudio = true
     @State private var micAudio = true
     @State private var bitrate = 8_000_000
@@ -125,8 +126,8 @@ struct iPadSenderView: View {
                             Text("请停止另一台投屏设备，或在设置更改匹配码后重新投屏。").foregroundStyle(.red)
                         }
                     }
-                    Toggle(pageAudio ? "声音已开启" : "声音已关闭", isOn: $pageAudio).toggleStyle(OrnamentalToggleStyle())
-                    Toggle(micAudio ? "话筒已开启" : "话筒已关闭", isOn: $micAudio).toggleStyle(OrnamentalToggleStyle())
+                    AudioActionButton(title: pageAudio ? "声音已开启" : "声音已关闭", active: pageAudio, glyph: .speaker) { pageAudio.toggle() }
+                    AudioActionButton(title: micAudio ? "话筒已开启" : "话筒已关闭", active: micAudio, glyph: .microphone) { micAudio.toggle() }
                     Text("话筒需先在系统广播面板打开麦克风；此处可随时静音或恢复。").foregroundStyle(.secondary)
                     HStack(spacing: 18) {
                         SystemBroadcastButton().frame(width: 64, height: 64)
@@ -153,7 +154,7 @@ struct iPadSenderView: View {
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                     .appPanelStyle()
                 RoomChatPanel().padding(24).appPanelStyle()
-                RoomAudioControls()
+                RoomAudioControls(senderCamera: cameraTest, cameraPreviewOnly: true)
                 ConnectionLegalNotice()
                 PendingConnectionsView(requests: pending) { id, accepted in
                     guard pendingSubmission == nil else { return }

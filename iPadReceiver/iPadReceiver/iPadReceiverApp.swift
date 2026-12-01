@@ -52,7 +52,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $showSettings) {
             NavigationView {
-                Form { Section("皮肤") { AppSkinPicker(); if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") } }; Section("语言") { AppLanguagePicker() }; RoomPreferences(); Section("声音、视频设备与测试") { RoomAudioControls(receiver: appMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true) } }
+                Form { Section("皮肤") { AppSkinPicker(); if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") } }; Section("语言") { AppLanguagePicker() }; RoomPreferences(); Section("声音、摄像设备与测试") { RoomAudioControls(receiver: appMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true) } }
                     .appSettingsPaper()
                     .navigationTitle("设置")
                     .toolbar { ToolbarItem(placement: .confirmationAction) {

@@ -402,14 +402,14 @@ struct ReceiverAudioControls: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("话筒").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
-                AudioActionButton(title: audio.microphoneEnabled ? "话筒已开启" : "话筒已关闭", active: audio.microphoneEnabled) { audio.setReceiverMicrophone(!audio.microphoneEnabled) }.disabled(!room.receiverCanSpeak)
+                AudioActionButton(title: audio.microphoneEnabled ? "话筒已开启" : "话筒已关闭", active: audio.microphoneEnabled, glyph: .microphone, level: audio.inputLevel) { audio.setReceiverMicrophone(!audio.microphoneEnabled) }.disabled(!room.receiverCanSpeak)
                 AudioActionButton(title: audio.testing ? "停止测试" : "测试话筒", active: audio.testing) { audio.setTesting(!audio.testing) }
                 CompactAudioButton(kind: .devices, title: "选择话筒设备") { inputDevices = true }
                     .popover(isPresented: $inputDevices) { AudioDeviceSelectionPanel(input: true) }
             }
             HStack(spacing: 8) {
                 Text("喇叭").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
-                AudioActionButton(title: sound ? "声音已开启" : "声音已关闭", active: sound) { sound.toggle() }
+                AudioActionButton(title: sound ? "声音已开启" : "声音已关闭", active: sound, glyph: .speaker, level: audio.outputLevel) { sound.toggle() }
                 AudioActionButton(title: "测试喇叭", active: false) { audio.testSpeaker() }
                 CompactAudioButton(kind: .devices, title: "选择喇叭设备") { outputDevices = true }
                     .popover(isPresented: $outputDevices) { AudioDeviceSelectionPanel(input: false) }
@@ -429,12 +429,12 @@ private struct ReceiverCameraRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("摄像头").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
-            AudioActionButton(title: camera.sharing ? "视频已开启" : "视频已关闭", active: camera.sharing) {
+            Text("摄像").font(.caption).lineLimit(1).frame(width: 42, alignment: .leading)
+            AudioActionButton(title: camera.sharing ? "摄像已开启" : "摄像已关闭", active: camera.sharing, glyph: .camera) {
                 camera.setSharing(!camera.sharing)
             }.disabled(!canShare && !camera.sharing)
-                .help(canShare ? "向投送者分享摄像头" : "连接支持摄像头的投送端后可开启")
-            AudioActionButton(title: camera.testing ? "停止测试" : "测试视频", active: camera.testing) {
+                .help(canShare ? "向投送者分享摄像" : "连接支持摄像的投送端后可开启")
+            AudioActionButton(title: camera.testing ? "停止测试" : "测试摄像", active: camera.testing) {
                 preview.toggle()
             }
             .popover(isPresented: $preview, attachmentAnchor: .rect(.bounds)) {
@@ -446,7 +446,7 @@ private struct ReceiverCameraRow: View {
                     .onAppear { camera.setTesting(true) }
                     .onDisappear { if camera.testing { camera.setTesting(false) } }
             }
-            CompactAudioButton(kind: .devices, title: "选择摄像头设备") { devices = true }
+            CompactAudioButton(kind: .devices, title: "选择摄像设备") { devices = true }
                 .popover(isPresented: $devices) {
                     CameraDeviceSelectionPanel(camera: camera)
                 }
@@ -459,7 +459,7 @@ private struct CameraDeviceSelectionPanel: View {
     @ObservedObject var camera: CastCamera
 
     var body: some View {
-        Picker("摄像头设备", selection: $camera.deviceID) {
+        Picker("摄像设备", selection: $camera.deviceID) {
             Text("系统默认").tag("")
             ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
         }.padding()
@@ -634,41 +634,6 @@ struct ConnectionPathView: View {
     }
 }
 
-enum AudioGlyphKind { case microphone, speaker, camera, devices }
-
-/// Monochrome engraved outlines, using the same palette as the ornamental controls.
-struct AudioGlyph: Shape {
-    let kind: AudioGlyphKind
-    var off = false
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        switch kind {
-        case .microphone:
-            path.addRoundedRect(in: CGRect(x: 9, y: 2, width: 6, height: 12), cornerSize: CGSize(width: 3, height: 3))
-            path.move(to: CGPoint(x: 5, y: 10)); path.addCurve(to: CGPoint(x: 19, y: 10), control1: CGPoint(x: 4, y: 22), control2: CGPoint(x: 20, y: 22))
-            path.move(to: CGPoint(x: 12, y: 18)); path.addLine(to: CGPoint(x: 12, y: 22))
-            path.move(to: CGPoint(x: 8, y: 22)); path.addLine(to: CGPoint(x: 16, y: 22))
-        case .speaker:
-            path.move(to: CGPoint(x: 3, y: 9)); path.addLines([CGPoint(x: 7, y: 9), CGPoint(x: 12, y: 4), CGPoint(x: 12, y: 20), CGPoint(x: 7, y: 15), CGPoint(x: 3, y: 15)]); path.closeSubpath()
-            for x: CGFloat in [16, 20] {
-                path.move(to: CGPoint(x: x, y: x == 16 ? 8 : 5))
-                path.addQuadCurve(to: CGPoint(x: x, y: x == 16 ? 16 : 19), control: CGPoint(x: x + 5, y: 12))
-            }
-        case .camera:
-            path.addRoundedRect(in: CGRect(x: 3, y: 6, width: 13, height: 12), cornerSize: CGSize(width: 2, height: 2))
-            path.move(to: CGPoint(x: 16, y: 10))
-            path.addLines([CGPoint(x: 21, y: 7), CGPoint(x: 21, y: 17), CGPoint(x: 16, y: 14)])
-        case .devices:
-            path.addRoundedRect(in: CGRect(x: 3, y: 4, width: 18, height: 14), cornerSize: CGSize(width: 2, height: 2))
-            path.move(to: CGPoint(x: 8, y: 21)); path.addLine(to: CGPoint(x: 16, y: 21))
-            path.move(to: CGPoint(x: 12, y: 18)); path.addLine(to: CGPoint(x: 12, y: 21))
-            for x: CGFloat in [8, 12, 16] { path.addEllipse(in: CGRect(x: x - 0.6, y: 10.4, width: 1.2, height: 1.2)) }
-        }
-        if off && kind != .devices { path.move(to: CGPoint(x: 3, y: 3)); path.addLine(to: CGPoint(x: 21, y: 21)) }
-        return path.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
-    }
-}
-
 struct CompactAudioButton: View {
     let kind: AudioGlyphKind
     let title: String
@@ -748,12 +713,12 @@ struct SenderAudioQuickControls: View {
     var body: some View {
         VStack(spacing: 7) {
             HStack(spacing: 7) {
-                CompactAudioButton(kind: .microphone, title: microphone ? ((microphoneActive ?? microphone) ? "话筒已开启" : "话筒待开启") : "话筒已关闭", active: microphoneActive ?? microphone, showsOff: !microphone, level: audio.inputLevel) { microphone.toggle() }
+                CompactAudioButton(kind: .microphone, title: microphone ? "话筒已开启" : "话筒已关闭", active: microphoneActive ?? microphone, showsOff: !microphone, level: audio.inputLevel) { microphone.toggle() }
                 CompactAudioButton(kind: .devices, title: "选择话筒设备") { inputDevices = true }
                     .popover(isPresented: $inputDevices) { AudioDeviceSelectionPanel(input: true) }
             }
             HStack(spacing: 7) {
-                CompactAudioButton(kind: .speaker, title: audio.receivesVoices ? "回传声音已开启" : "回传声音已关闭", active: audio.receivesVoices, showsOff: !audio.receivesVoices, level: audio.outputLevel) { audio.receivesVoices.toggle() }
+                CompactAudioButton(kind: .speaker, title: audio.receivesVoices ? "声音已开启" : "声音已关闭", active: audio.receivesVoices, showsOff: !audio.receivesVoices, level: audio.outputLevel) { audio.receivesVoices.toggle() }
                 CompactAudioButton(kind: .devices, title: "选择喇叭设备") { outputDevices = true }
                     .popover(isPresented: $outputDevices) { AudioDeviceSelectionPanel(input: false) }
             }
@@ -771,11 +736,11 @@ struct CameraQuickControl: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            CompactAudioButton(kind: .camera, title: camera.sharing ? "关闭摄像头" : "开启摄像头",
+            CompactAudioButton(kind: .camera, title: camera.sharing ? "摄像已开启" : "摄像已关闭",
                                active: camera.sharing, showsOff: !camera.sharing) {
                 camera.setSharing(!camera.sharing)
             }
-            CompactAudioButton(kind: .devices, title: "选择摄像头设备") { devices = true }
+            CompactAudioButton(kind: .devices, title: "选择摄像设备") { devices = true }
                 .popover(isPresented: $devices) { CameraDeviceSelectionPanel(camera: camera) }
         }
     }
