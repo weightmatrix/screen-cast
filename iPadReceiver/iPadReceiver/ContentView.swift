@@ -3,6 +3,21 @@ import Combine
 import MetalKit
 import CoreImage
 
+private struct ReceiveDrawerCameraPreview: View {
+    @ObservedObject var picture: PresenterCameraPicture
+
+    var body: some View {
+        if let frame = picture.frame {
+            Image(decorative: frame, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .frame(maxHeight: 150)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("投屏者摄像头")
+        }
+    }
+}
+
 private var drawerWidth: CGFloat { min(400, UIScreen.main.bounds.width) }
 
 struct ContentView: View {
@@ -40,9 +55,7 @@ struct ContentView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
 
-                if !drawerOpen { PresenterCameraOverlay(picture: client.presenterCamera) }
-
-                if client.status == .connecting {
+                if drawerOpen && client.status == .connecting {
                     ProgressView("等待首帧画面…").padding(24)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
                 }
@@ -53,13 +66,19 @@ struct ContentView: View {
                 }
 
                 HStack(spacing: 0) {
-                    settingsPanel
-                        .padding(.vertical, AppSkin.victorian(skin) ? 34 : 0)
+                    VStack(spacing: 0) {
+                        settingsPanel
+                        Divider()
+                        receiveStatusBar
+                    }
+                        .padding(.vertical, AppSkin.victorian(skin) ? 24 : 0)
                         .frame(width: drawerWidth)
                         .background { if skin == AppSkin.floatingLight || AppSkin.victorian(skin) { AppPaperBackground() } else { Color(red: 0.045, green: 0.065, blue: 0.095) } }
                         .overlay { if AppSkin.victorian(skin) { VictorianFrame() } }
                         .overlay(alignment: .trailing) { Rectangle().fill(.white.opacity(0.08)).frame(width: 1) }
                         .offset(x: drawerOpen ? 0 : -drawerWidth)
+                        .allowsHitTesting(drawerOpen)
+                        .accessibilityHidden(!drawerOpen)
                     Spacer()
                 }
 
@@ -75,12 +94,7 @@ struct ContentView: View {
                             value.translation.width < -60 { closeDrawer() }
                 }
         )
-        .overlay(alignment: .bottomLeading) {
-            RoomChatOverlay()
-        }
-        .overlay(alignment: .bottomTrailing) {
-            receiveStatusBar
-        }
+        .statusBarHidden(!drawerOpen)
         .onChange(of: credentialTarget) { value in formMemory.select(value) }
         .onAppear {
             formMemory.select(credentialTarget)
@@ -139,8 +153,11 @@ struct ContentView: View {
                 break
             }
         }
+        .onChange(of: isConnected && client.frameCount > 0) { ready in
+            if ready { closeDrawer() }
+        }
         .onChange(of: isConnected) { connected in
-            if connected { closeDrawer() } else { openDrawer() }
+            if !connected { openDrawer() }
         }
         .onDisappear { RoomAudioSettings.shared.setMicrophone(false); client.disconnect(); DiscoveryListener.shared.stop() }
     }
@@ -152,13 +169,11 @@ struct ContentView: View {
             Text(LocalizedStringKey(statusText))
                 .font(.caption)
                 .lineLimit(1)
+            Spacer(minLength: 0)
             iPadSettingsButton(action: openSettings)
         }
-        .padding(.leading, 12)
-        .background(.regularMaterial, in: Capsule())
-        .padding(.leading, 64)
-        .padding(.trailing, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
     }
 
     private func openDrawer() { withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true } }
@@ -233,6 +248,10 @@ struct ContentView: View {
                     if !client.recoveryMessage.isEmpty { Text(client.recoveryMessage).font(.caption) }
                     if isConnected { ReceiveTimingView(timing:client.receiveTiming); Text(client.decoder.diagText).font(.caption); Text("已接收 \(client.frameCount) 帧").font(.caption) }
                     ScrollView { Text(diag.text).font(.system(size:11,design:.monospaced)).frame(maxWidth:.infinity,alignment:.leading) }.frame(height:145)
+                }.padding(16).appPanelStyle()
+                ReceiveDrawerCameraPreview(picture: client.presenterCamera)
+                DisclosureGroup("共用聊天室") {
+                    RoomChatPanel().padding(.top, 8)
                 }.padding(16).appPanelStyle()
                 ConnectionPrivacyNotice()
             }.font(.system(size:15)).padding(.horizontal,22).padding(.top,48).padding(.bottom,24)
