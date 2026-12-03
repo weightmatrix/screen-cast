@@ -14,10 +14,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "0B0000000000000000000005"
-               BuildableName = "iPadReceiver.app"
-               BlueprintName = "iPadReceiver"
-               ReferencedContainer = "container:Touping.xcodeproj">
+               BlueprintIdentifier = "AB0000000000000000000005"
+               BuildableName = "&#x674e;&#x77e5;&#x672c;&#xb7;&#x6295;&#x5c4f;.app"
+               BlueprintName = "MacCaster"
+               ReferencedContainer = "container:李知本·投屏.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -44,10 +44,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "0B0000000000000000000005"
-            BuildableName = "iPadReceiver.app"
-            BlueprintName = "iPadReceiver"
-            ReferencedContainer = "container:Touping.xcodeproj">
+            BlueprintIdentifier = "AB0000000000000000000005"
+            BuildableName = "&#x674e;&#x77e5;&#x672c;&#xb7;&#x6295;&#x5c4f;.app"
+            BlueprintName = "MacCaster"
+            ReferencedContainer = "container:李知本·投屏.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -61,10 +61,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "0B0000000000000000000005"
-            BuildableName = "iPadReceiver.app"
-            BlueprintName = "iPadReceiver"
-            ReferencedContainer = "container:Touping.xcodeproj">
+            BlueprintIdentifier = "AB0000000000000000000005"
+            BuildableName = "&#x674e;&#x77e5;&#x672c;&#xb7;&#x6295;&#x5c4f;.app"
+            BlueprintName = "MacCaster"
+            ReferencedContainer = "container:李知本·投屏.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>
