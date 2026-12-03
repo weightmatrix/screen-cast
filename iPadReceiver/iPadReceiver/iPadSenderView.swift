@@ -9,7 +9,9 @@ struct iPadSenderView: View {
     private var compact: Bool { horizontalSizeClass == .compact }
     @AppStorage("appMode") private var appMode = "cast"
     @State private var code = ""
-    @State private var connectionPassword = ""
+    @Binding var connectionPassword: String
+    @Binding var active: Bool
+    let openSettings: () -> Void
     @State private var showDiagnostics = false
     @State private var pendingSubmission: String?
     @State private var pending: [PendingConnection] = []
@@ -31,7 +33,6 @@ struct iPadSenderView: View {
     @State private var loadedConfiguration = false
     @State private var resolutionStatus = ""
     @State private var configurationReady = false
-    @State private var active = false
     @State private var status = "等待开始"
     @State private var saveGeneration = UUID()
     @State private var queuedConfiguration = ""
@@ -40,14 +41,16 @@ struct iPadSenderView: View {
     private static let settingsQueue = DispatchQueue(label: "casting.sender.settings", qos: .userInitiated)
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
-    @ViewBuilder private var workbenchHeader: some View {
+    private var workbenchTitle: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(AppPresentation.title).font(.system(size: 20, weight: .semibold))
             Group { if AppSkin.victorian(skin) { VictorianHeading(title: "投屏工作台") } else { Text("投屏工作台").font(.system(size: 32, weight: .semibold)) } }
             Text("将这台设备的画面分享给 Mac、iPhone 或 iPad")
                 .foregroundStyle(.secondary)
         }
-        if !compact { Spacer() }
+    }
+
+    private var receiverModeButton: some View {
         Button { appMode = "receive" } label: {
             Label(LocalizedStringKey(AppPresentation.receiveWorkbench), systemImage: "arrow.down.left")
         }.floatingLightButton(.bordered).controlSize(.large)
@@ -56,10 +59,14 @@ struct iPadSenderView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if compact {
-                    VStack(alignment: .leading, spacing: 16) { workbenchHeader }
-                } else {
-                    HStack { workbenchHeader }
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        workbenchTitle
+                        if compact { receiverModeButton }
+                    }
+                    Spacer(minLength: 0)
+                    if !compact { receiverModeButton }
+                    iPadSettingsButton(action: openSettings)
                 }
                 VStack(alignment: .leading, spacing: 24) {
                     Label(active ? "正在投屏" : "整屏投屏", systemImage: "rectangle.inset.filled.and.person.filled")

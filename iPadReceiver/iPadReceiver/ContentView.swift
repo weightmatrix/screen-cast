@@ -6,6 +6,7 @@ import CoreImage
 private var drawerWidth: CGFloat { min(400, UIScreen.main.bounds.width) }
 
 struct ContentView: View {
+    let openSettings: () -> Void
     @AppStorage(AppSkin.key) private var skin = "victorian"
     @AppStorage("appMode") private var appMode = "receive"
     @Environment(\.scenePhase) private var scenePhase
@@ -64,7 +65,6 @@ struct ContentView: View {
 
             }
         }
-        .preferredColorScheme(AppSkin.victorian(skin) ? .light : (skin == AppSkin.floatingLight ? nil : .dark))
         .tint(AppSkin.victorian(skin) ? AppSkin.ink : (skin == AppSkin.floatingLight ? FloatingLight.accent : Color(red: 0.34, green: 0.70, blue: 1)))
         .ignoresSafeArea()
         .simultaneousGesture(
@@ -75,6 +75,12 @@ struct ContentView: View {
                             value.translation.width < -60 { closeDrawer() }
                 }
         )
+        .overlay(alignment: .bottomLeading) {
+            RoomChatOverlay()
+        }
+        .overlay(alignment: .bottomTrailing) {
+            receiveStatusBar
+        }
         .onChange(of: credentialTarget) { value in formMemory.select(value) }
         .onAppear {
             formMemory.select(credentialTarget)
@@ -137,6 +143,22 @@ struct ContentView: View {
             if connected { closeDrawer() } else { openDrawer() }
         }
         .onDisappear { RoomAudioSettings.shared.setMicrophone(false); client.disconnect(); DiscoveryListener.shared.stop() }
+    }
+
+    private var receiveStatusBar: some View {
+        HStack(spacing: 8) {
+            Circle().fill(statusColor).frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            Text(LocalizedStringKey(statusText))
+                .font(.caption)
+                .lineLimit(1)
+            iPadSettingsButton(action: openSettings)
+        }
+        .padding(.leading, 12)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.leading, 64)
+        .padding(.trailing, 12)
+        .padding(.bottom, 8)
     }
 
     private func openDrawer() { withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true } }

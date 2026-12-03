@@ -95,14 +95,7 @@ private struct AppearanceSettingsView: View {
             }
             Section("录课存储") { RecordingFolderSettings() }
             Section("百度网盘录课") { BaiduDriveSettings() }
-            Section("外观") {
-                Picker("深浅色", selection: $appearance) {
-                    Text("跟随系统").tag("system")
-                    Text("固定浅色").tag("light")
-                    Text("固定深色").tag("dark")
-                }.pickerStyle(.segmented).disabled(AppSkin.victorian(skin))
-                if AppSkin.victorian(skin) { Text("装饰主题使用各自的浅色配色；深浅色设置适用于极简和浮光皮肤。").font(.caption).foregroundStyle(.secondary) }
-            }
+            AppColorSchemeSettings(appearance: $appearance)
             Section("语言") {
                 AppLanguagePicker()
             }
@@ -133,12 +126,6 @@ private struct AppearanceSettingsView: View {
         .overlay { if AppSkin.victorian(skin) { VictorianFrame() } }
         .frame(width: 680, height: 760)
         .navigationTitle("设置")
-    }
-}
-
-enum AppAppearance {
-    static func scheme(_ value: String) -> ColorScheme? {
-        switch value { case "light": return .light; case "dark": return .dark; default: return nil }
     }
 }
 

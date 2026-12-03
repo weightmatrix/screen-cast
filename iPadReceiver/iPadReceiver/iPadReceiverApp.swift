@@ -23,7 +23,9 @@ struct iPadReceiverApp: App {
 struct RootView: View {
     @AppStorage("appMode") private var appMode = ""
     @State private var showSettings = false
-    @StateObject private var settingsCamera = CastCamera()
+    @State private var connectionPassword = ""
+    @State private var broadcastActive = false
+    @AppStorage("appearance.colorScheme") private var appearance: String?
     @AppStorage(AppSkin.key) private var skin = "victorian"
     @AppStorage(AppLanguage.storageKey) private var language = AppLanguage.system.rawValue
     var body: some View {
@@ -40,30 +42,19 @@ struct RootView: View {
             #else
             content
             #endif
-        }.preferredColorScheme(AppSkin.victorian(skin) ? .light : (skin == AppSkin.floatingLight ? nil : .dark))
+        }
+        .preferredColorScheme(AppSkin.victorian(skin) ? .light : AppAppearance.scheme(resolvedAppearance))
         .tint(AppSkin.victorian(skin) ? AppSkin.ink : (skin == AppSkin.floatingLight ? FloatingLight.accent : .blue))
         .toggleStyle(OrnamentalToggleStyle())
-        .overlay(alignment: .topTrailing) {
-            Button { showSettings = true } label: {
-                Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 32, height: 32)
-            }
-            .accessibilityLabel("设置")
-            .floatingLightButton(.plain, compact: true).foregroundStyle(.secondary).padding(8)
-        }
         .sheet(isPresented: $showSettings) {
-            NavigationView {
-                Form { Section("皮肤") { AppSkinPicker(); if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") } }; Section("语言") { AppLanguagePicker() }; RoomPreferences(); Section("声音、摄像设备与测试") { RoomAudioControls(receiver: appMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true) } }
-                    .floatingLightButtons()
-                    .appSettingsPaper()
-                    .navigationTitle("设置")
-                    .toolbar { ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { showSettings = false }
-                            .floatingLightButton(.automatic, prominent: true)
-                    } }
-            }.navigationViewStyle(.stack)
-                .environment(\.locale, AppLanguage.locale(language))
+            iPadSettingsView(
+                receiver: appMode == "receive", sender: appMode == "cast",
+                broadcastActive: broadcastActive,
+                appearance: Binding(get: { resolvedAppearance }, set: { appearance = $0 }),
+                connectionPassword: $connectionPassword
+            )
+            .environment(\.locale, AppLanguage.locale(language))
         }
-        .overlay { if appMode == "receive" { RoomChatOverlay() } }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in RoomSession.shared.pollBroadcast() }
         .onAppear { StartupTiming.rootVisible(); ConnectionNotifications.shared.prepare() }
         .task {
@@ -78,12 +69,98 @@ struct RootView: View {
         }
     }
 
+    private var resolvedAppearance: String {
+        appearance ?? (skin == AppSkin.floatingLight ? "system" : "dark")
+    }
+
     @ViewBuilder private var content: some View {
-            switch appMode {
-            case "cast": iPadSenderView()
-            case "receive": ContentView()
-            default: ModePicker(select: { appMode = $0 })
+        switch appMode {
+        case "cast":
+            iPadSenderView(connectionPassword: $connectionPassword, active: $broadcastActive) {
+                showSettings = true
             }
+        case "receive":
+            ContentView { showSettings = true }
+        default:
+            ModePicker(select: { appMode = $0 })
+                .overlay(alignment: .topTrailing) {
+                    iPadSettingsButton { showSettings = true }.padding(8)
+                }
+        }
+    }
+}
+
+struct iPadSettingsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .floatingLightButton(.plain, compact: true)
+        .accessibilityLabel("设置")
+        .accessibilityIdentifier("ipad-settings-button")
+    }
+}
+
+private struct iPadSettingsView: View {
+    let receiver: Bool
+    let sender: Bool
+    let broadcastActive: Bool
+    @Binding var appearance: String
+    @Binding var connectionPassword: String
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppSkin.key) private var skin = "victorian"
+    @StateObject private var settingsCamera = CastCamera()
+    @ObservedObject private var account = CastAccount.shared
+    @State private var passwordDraft = ""
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("皮肤") {
+                    AppSkinPicker()
+                    if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") }
+                }
+                AppColorSchemeSettings(appearance: $appearance)
+                Section("语言") { AppLanguagePicker() }
+                RoomPreferences()
+                Section("声音、摄像设备与测试") {
+                    RoomAudioControls(receiver: receiver, senderCamera: settingsCamera, cameraPreviewOnly: true)
+                }
+                if sender {
+                    Section("连接密码") {
+                        SecureField("连接密码（6–64位）", text: $passwordDraft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("设置连接密码") {
+                            connectionPassword = passwordDraft
+                            passwordDraft = ""
+                        }
+                        .disabled(broadcastActive || !AdmissionCredentials.validPassword(passwordDraft)
+                                  || passwordDraft == account.savedMatchingCode)
+                        Text(broadcastActive ? "停止广播后可修改连接密码" :
+                                (AdmissionCredentials.validPassword(connectionPassword) ? "已设置密码" : "请先设置密码"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .toggleStyle(OrnamentalToggleStyle())
+            .floatingLightButtons()
+            .appSettingsPaper()
+            .navigationTitle("设置")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                        .floatingLightButton(.automatic, prominent: true)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .preferredColorScheme(AppSkin.victorian(skin) ? .light : AppAppearance.scheme(appearance))
     }
 }
 
