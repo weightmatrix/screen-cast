@@ -2,8 +2,8 @@ from pathlib import Path
 from PIL import Image,ImageDraw
 import json, subprocess, tempfile
 root=Path(__file__).resolve().parent.parent
-DAY='Design/BrandIcons/投屏-折屏-day-20261109.png'
-NIGHT='Design/BrandIcons/投屏-折屏-night-20261109.png'
+DAY='Design/BrandIcons/投屏-一对多-day.png'
+NIGHT='Design/BrandIcons/投屏-一对多-night.png'
 CATALOG=None
 PATTERN=None
 
