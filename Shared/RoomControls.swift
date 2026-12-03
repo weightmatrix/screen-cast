@@ -258,7 +258,7 @@ struct RoomChatPanel: View {
             }
             HStack {
                 TextField("输入文字，所有人可见", text: $draft).textFieldStyle(.roundedBorder).onSubmit { send() }
-                Button("发送") { send() }.buttonStyle(.bordered).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("发送") { send() }.floatingLightButton(.bordered, prominent: true).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if !room.error.isEmpty { Text(room.error).font(.caption).foregroundStyle(.red) }
         }
@@ -277,7 +277,7 @@ struct RoomChatOverlay: View {
             Button { open.toggle() } label: {
                 Image(systemName: open ? "xmark" : "text.bubble").font(.system(size: 15, weight: .medium))
                     .frame(width: 30, height: 30).contentShape(Circle())
-            }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }.floatingLightButton(.plain, compact: true).foregroundStyle(.secondary)
                 .accessibilityLabel(open ? "收起聊天" : "聊天")
         }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
@@ -346,31 +346,48 @@ struct AudioActionButton: View {
     var glyph: AudioGlyphKind? = nil
     var level: Float = 0
     let action: () -> Void
+    @AppStorage(AppSkin.key) private var skin = "victorian"
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            let label = HStack(spacing: 6) {
                 if let glyph { AudioLevelIcon(kind: glyph, level: level, size: 17) }
                 if let symbol { Image(systemName: symbol) }
                 if !title.isEmpty { Text(LocalizedStringKey(title)) }
-            }.font(.system(size: 14, weight: .medium))
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .foregroundStyle(active ? Color(red: 0.17, green: 0.40, blue: 0.25) : Color.primary)
-                .background { StateOrnament(active: active) }
-                .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color(red: 0.20, green: 0.48, blue: 0.30).opacity(0.65) : Color.secondary.opacity(0.25)))
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            }
+            if skin == AppSkin.floatingLight { label }
+            else {
+                label.font(.system(size: 14, weight: .medium))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .foregroundStyle(active ? Color(red: 0.17, green: 0.40, blue: 0.25) : Color.primary)
+                    .background { StateOrnament(active: active) }
+                    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color(red: 0.20, green: 0.48, blue: 0.30).opacity(0.65) : Color.secondary.opacity(0.25)))
+            }
+        }.floatingLightButton(.plain, selected: active).accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
 struct OrnamentalToggleStyle: ToggleStyle {
+    @AppStorage(AppSkin.key) private var skin = "victorian"
+
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            configuration.label.font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8)
-                .foregroundStyle(configuration.isOn ? Color(red: 0.17, green: 0.40, blue: 0.25) : Color.primary)
-                .background { StateOrnament(active: configuration.isOn) }
-                .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(configuration.isOn ? Color(red: 0.20, green: 0.48, blue: 0.30).opacity(0.65) : Color.secondary.opacity(0.25)))
-        }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "已开启" : "已关闭")
+            if skin == AppSkin.floatingLight {
+                HStack(spacing: 8) {
+                    Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(configuration.isOn ? FloatingLight.accent : .secondary)
+                        .accessibilityHidden(true)
+                    configuration.label
+                }
+            } else {
+                configuration.label.font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8)
+                    .foregroundStyle(configuration.isOn ? Color(red: 0.17, green: 0.40, blue: 0.25) : Color.primary)
+                    .background { StateOrnament(active: configuration.isOn) }
+                    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(configuration.isOn ? Color(red: 0.20, green: 0.48, blue: 0.30).opacity(0.65) : Color.secondary.opacity(0.25)))
+            }
+        }.floatingLightButton(.plain, selected: configuration.isOn).accessibilityValue(configuration.isOn ? "已开启" : "已关闭")
             .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }

@@ -239,38 +239,12 @@ struct PeerDiagnosticsView: View {
     }
 }
 
-// Native vector ornamentation shared by macOS and iOS; never decorates media pixels.
-enum AppSkin {
-    static let key = "appearance.skin"
-    static func victorian(_ value: String) -> Bool { value != "minimal" }
-    static let choices: [(String, String)] = [("minimal","极简皮肤"),("victorian","维多利亚花饰"),("spring","春天 · 网页同款绿色维多利亚风"),("tang","中国唐式"),("song","中国宋式"),("ming","中国明式"),("scifi","科幻式"),("gothic","哥特式"),("baroque","巴洛克式")]
-    private static var selected: String { UserDefaults.standard.string(forKey: key) ?? "victorian" }
-    static func colors(_ style: String) -> [Color] {
-        switch style {
-        case "spring": return [Color(red:0.969,green:0.973,blue:0.949), Color(red:0.929,green:0.949,blue:0.890), Color(red:0.545,green:0.643,blue:0.471), Color(red:0.141,green:0.353,blue:0.263)]
-        case "tang": return [Color(red:1,green:0.96,blue:0.85), Color(red:0.96,green:0.86,blue:0.64), Color(red:0.68,green:0.39,blue:0.12), Color(red:0.53,green:0.12,blue:0.12)]
-        case "song": return [Color(red:0.96,green:0.98,blue:0.93), Color(red:0.86,green:0.91,blue:0.84), Color(red:0.42,green:0.56,blue:0.45), Color(red:0.19,green:0.32,blue:0.27)]
-        case "ming": return [Color(red:0.99,green:0.96,blue:0.88), Color(red:0.92,green:0.87,blue:0.76), Color(red:0.57,green:0.20,blue:0.17), Color(red:0.30,green:0.20,blue:0.16)]
-        case "scifi": return [Color(red:0.94,green:0.98,blue:1), Color(red:0.81,green:0.91,blue:0.95), Color(red:0.12,green:0.51,blue:0.62), Color(red:0.08,green:0.24,blue:0.37)]
-        case "gothic": return [Color(red:0.96,green:0.94,blue:0.98), Color(red:0.87,green:0.83,blue:0.91), Color(red:0.46,green:0.32,blue:0.52), Color(red:0.24,green:0.14,blue:0.30)]
-        case "baroque": return [Color(red:1,green:0.97,blue:0.88), Color(red:0.96,green:0.86,blue:0.65), Color(red:0.66,green:0.43,blue:0.10), Color(red:0.35,green:0.23,blue:0.16)]
-        default: return [Color(red:0.98,green:0.96,blue:0.91), Color(red:0.94,green:0.90,blue:0.81), Color(red:0.62,green:0.47,blue:0.25), Color(red:0.17,green:0.31,blue:0.27)]
-        }
-    }
-    static var paper: Color { colors(selected)[0] }
-    static var ivory: Color { colors(selected)[1] }
-    static var brass: Color { colors(selected)[2] }
-    static var ink: Color { colors(selected)[3] }
-    static func ornament(_ style: String) -> String {
-        switch style { case "tang": return "◌  云  ◌"; case "song": return "·  ❀  ·"; case "ming": return "回  ◇  回"; case "scifi": return "◇ ─ ◈ ─ ◇"; case "gothic": return "♧  ⟡  ♧"; case "baroque": return "❦  ◆  ❦"; default: return "❧  ❦  ❧" }
-    }
-
-}
-
 struct AppPaperBackground: View {
     @AppStorage(AppSkin.key) private var skin = "victorian"
     var body: some View {
-        if AppSkin.victorian(skin) {
+        if skin == AppSkin.floatingLight {
+            FloatingLight.Canvas()
+        } else if AppSkin.victorian(skin) {
             LinearGradient(colors: [AppSkin.paper, AppSkin.ivory.opacity(0.9), AppSkin.paper], startPoint: .topLeading, endPoint: .bottomTrailing)
         } else { Color.primary.opacity(0.035) }
     }
@@ -343,6 +317,8 @@ private struct AppPanelStyle: ViewModifier {
     func body(content: Content) -> some View {
         if AppSkin.victorian(skin) {
             content.padding(.vertical, 24).background(AppPaperBackground()).overlay { VictorianFrame() }
+        } else if skin == AppSkin.floatingLight {
+            content.floatingLightSurface(in: RoundedRectangle(cornerRadius: 24), enabled: true)
         } else {
             content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         }
@@ -382,7 +358,7 @@ private struct AppSettingsPaper: ViewModifier {
     @AppStorage(AppSkin.key) private var skin = "victorian"
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 16.0, macOS 13.0, *) {
-            content.scrollContentBackground(AppSkin.victorian(skin) ? .hidden : .visible).background(AppPaperBackground())
+            content.scrollContentBackground(skin == AppSkin.floatingLight || AppSkin.victorian(skin) ? .hidden : .visible).background(AppPaperBackground())
         } else { content.background(AppPaperBackground()) }
     }
 }
@@ -641,10 +617,11 @@ struct CompactAudioButton: View {
     var showsOff = false
     var level: Float = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(AppSkin.key) private var skin = "victorian"
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            AudioGlyph(kind: kind, off: showsOff).stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
+            let glyph = AudioGlyph(kind: kind, off: showsOff).stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
                 .frame(width: 21, height: 21)
                 .overlay {
                     AudioGlyph(kind: kind, off: showsOff)
@@ -653,11 +630,16 @@ struct CompactAudioButton: View {
                         .animation(reduceMotion ? nil : .linear(duration: 0.1), value: level)
                 }
                 .frame(width: 34, height: 34)
-                .foregroundStyle(active ? Color(red: 0.17, green: 0.40, blue: 0.25) : AppSkin.ink)
-                .background { StateOrnament(active: active) }
-                .background { AppPaperBackground().clipShape(RoundedRectangle(cornerRadius: 4)) }
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(active ? Color.green.opacity(0.6) : AppSkin.brass.opacity(0.6), lineWidth: 0.7))
-        }.buttonStyle(.plain).help(LocalizedStringKey(title)).accessibilityLabel(LocalizedStringKey(title))
+            if skin == AppSkin.floatingLight {
+                glyph.foregroundStyle(active ? FloatingLight.accent : .primary)
+            } else {
+                glyph
+                    .foregroundStyle(active ? Color(red: 0.17, green: 0.40, blue: 0.25) : AppSkin.ink)
+                    .background { StateOrnament(active: active) }
+                    .background { AppPaperBackground().clipShape(RoundedRectangle(cornerRadius: 4)) }
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(active ? Color.green.opacity(0.6) : AppSkin.brass.opacity(0.6), lineWidth: 0.7))
+            }
+        }.floatingLightButton(.plain, selected: active, compact: true).help(LocalizedStringKey(title)).accessibilityLabel(LocalizedStringKey(title))
             .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

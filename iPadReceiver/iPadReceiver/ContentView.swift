@@ -29,7 +29,11 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black
+                if skin == AppSkin.floatingLight && client.frameCount == 0 {
+                    AppPaperBackground()
+                } else {
+                    Color.black
+                }
                 if client.frameCount > 0 {
                     StreamingView(decoder: client.decoder)
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -51,7 +55,7 @@ struct ContentView: View {
                     settingsPanel
                         .padding(.vertical, AppSkin.victorian(skin) ? 34 : 0)
                         .frame(width: drawerWidth)
-                        .background { if AppSkin.victorian(skin) { AppPaperBackground() } else { Color(red: 0.045, green: 0.065, blue: 0.095) } }
+                        .background { if skin == AppSkin.floatingLight || AppSkin.victorian(skin) { AppPaperBackground() } else { Color(red: 0.045, green: 0.065, blue: 0.095) } }
                         .overlay { if AppSkin.victorian(skin) { VictorianFrame() } }
                         .overlay(alignment: .trailing) { Rectangle().fill(.white.opacity(0.08)).frame(width: 1) }
                         .offset(x: drawerOpen ? 0 : -drawerWidth)
@@ -60,8 +64,8 @@ struct ContentView: View {
 
             }
         }
-        .preferredColorScheme(AppSkin.victorian(skin) ? .light : .dark)
-        .tint(AppSkin.victorian(skin) ? AppSkin.ink : Color(red: 0.34, green: 0.70, blue: 1))
+        .preferredColorScheme(AppSkin.victorian(skin) ? .light : (skin == AppSkin.floatingLight ? nil : .dark))
+        .tint(AppSkin.victorian(skin) ? AppSkin.ink : (skin == AppSkin.floatingLight ? FloatingLight.accent : Color(red: 0.34, green: 0.70, blue: 1)))
         .ignoresSafeArea()
         .simultaneousGesture(
             DragGesture(minimumDistance: 10)
@@ -149,10 +153,10 @@ struct ContentView: View {
                 HStack {
                     Text(LocalizedStringKey(AppPresentation.receiveWorkbench)).font(.system(size: 22, weight: .medium, design: .serif))
                     Spacer()
-                    Button { closeDrawer() } label: { Image(systemName: "xmark").frame(width:28,height:28) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("收起接收设置")
+                    Button { closeDrawer() } label: { Image(systemName: "xmark").frame(width:28,height:28) }.floatingLightButton(.plain, compact: true).foregroundStyle(.secondary).accessibilityLabel("收起接收设置")
                 }
                 Text(AppPresentation.title).font(.caption).foregroundStyle(.secondary)
-                Button { client.disconnect(); appMode = "cast" } label: { Label("投屏模式", systemImage: "arrow.up.right.video") }.buttonStyle(.bordered)
+                Button { client.disconnect(); appMode = "cast" } label: { Label("投屏模式", systemImage: "arrow.up.right.video") }.floatingLightButton(.bordered)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(ConnectionMode.allCases) { mode in
                         AudioActionButton(title: mode.label, active: connectMode == mode.rawValue) { client.disconnect(); connectMode = mode.rawValue }
@@ -194,7 +198,7 @@ struct ContentView: View {
                     HStack {
                         Button("连接", action: toggleConnection).disabled(isConnected || client.status == .connecting || !client.recoveryMessage.isEmpty)
                         Button("断开") { client.disconnect() }.disabled(!isConnected && client.status != .connecting && client.recoveryMessage.isEmpty)
-                    }.buttonStyle(.bordered)
+                    }.floatingLightButton(.bordered)
                 }.padding(16).appPanelStyle()
                 VStack(alignment: .leading, spacing:10) {
                     Text("连接信息与诊断").font(.headline)

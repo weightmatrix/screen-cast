@@ -40,23 +40,25 @@ struct RootView: View {
             #else
             content
             #endif
-        }.preferredColorScheme(AppSkin.victorian(skin) ? .light : .dark)
-        .tint(AppSkin.victorian(skin) ? AppSkin.ink : .blue)
+        }.preferredColorScheme(AppSkin.victorian(skin) ? .light : (skin == AppSkin.floatingLight ? nil : .dark))
+        .tint(AppSkin.victorian(skin) ? AppSkin.ink : (skin == AppSkin.floatingLight ? FloatingLight.accent : .blue))
         .toggleStyle(OrnamentalToggleStyle())
         .overlay(alignment: .topTrailing) {
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 32, height: 32)
             }
             .accessibilityLabel("设置")
-            .buttonStyle(.plain).foregroundStyle(.secondary).padding(8)
+            .floatingLightButton(.plain, compact: true).foregroundStyle(.secondary).padding(8)
         }
         .sheet(isPresented: $showSettings) {
             NavigationView {
                 Form { Section("皮肤") { AppSkinPicker(); if AppSkin.victorian(skin) { VictorianHeading(title: "投屏自由") } }; Section("语言") { AppLanguagePicker() }; RoomPreferences(); Section("声音、摄像设备与测试") { RoomAudioControls(receiver: appMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true) } }
+                    .floatingLightButtons()
                     .appSettingsPaper()
                     .navigationTitle("设置")
                     .toolbar { ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { showSettings = false }
+                            .floatingLightButton(.automatic, prominent: true)
                     } }
             }.navigationViewStyle(.stack)
                 .environment(\.locale, AppLanguage.locale(language))
@@ -122,7 +124,7 @@ struct ModePicker: View {
                                 }
                                 .frame(width: 220, height: 64)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .floatingLightButton(.borderedProminent, prominent: true)
                             .tint(.blue)
 
                             Button {
@@ -136,7 +138,7 @@ struct ModePicker: View {
                                 }
                                 .frame(width: 220, height: 64)
                             }
-                            .buttonStyle(.bordered)
+                            .floatingLightButton(.bordered)
                             .tint(.blue)
                         }
 

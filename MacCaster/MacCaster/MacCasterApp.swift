@@ -101,7 +101,7 @@ private struct AppearanceSettingsView: View {
                     Text("固定浅色").tag("light")
                     Text("固定深色").tag("dark")
                 }.pickerStyle(.segmented).disabled(AppSkin.victorian(skin))
-                if AppSkin.victorian(skin) { Text("装饰主题使用各自的浅色配色；深浅色设置适用于极简皮肤。").font(.caption).foregroundStyle(.secondary) }
+                if AppSkin.victorian(skin) { Text("装饰主题使用各自的浅色配色；深浅色设置适用于极简和浮光皮肤。").font(.caption).foregroundStyle(.secondary) }
             }
             Section("语言") {
                 AppLanguagePicker()
@@ -122,7 +122,8 @@ private struct AppearanceSettingsView: View {
         }
         .formStyle(.grouped)
         .toggleStyle(OrnamentalToggleStyle())
-        .scrollContentBackground(AppSkin.victorian(skin) ? .hidden : .visible)
+        .floatingLightButtons()
+        .scrollContentBackground(skin == AppSkin.floatingLight || AppSkin.victorian(skin) ? .hidden : .visible)
         .background(AppPaperBackground())
         .preferredColorScheme(AppSkin.victorian(skin) ? .light : nil)
         .font(.system(size: 16))
@@ -144,6 +145,7 @@ enum AppAppearance {
 struct AppGlassButtonStyle: ButtonStyle {
     var prominent = false
     var selected = false
+    var compact = false
     @AppStorage(AppSkin.key) private var skin = "victorian"
     @Environment(\.isEnabled) private var isEnabled
 
@@ -155,7 +157,10 @@ struct AppGlassButtonStyle: ButtonStyle {
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .background { StateOrnament(active: selected) }
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
-        if AppSkin.victorian(skin) {
+        if skin == AppSkin.floatingLight {
+            FloatingLight.Control(prominent: prominent, selected: selected, compact: compact, danger: configuration.role == .destructive)
+                .makeBody(configuration: configuration)
+        } else if AppSkin.victorian(skin) {
             label.foregroundStyle(selected ? Color(red: 0.17, green: 0.40, blue: 0.25) : Color.primary)
                 .background(LinearGradient(colors: prominent ? [AppSkin.ivory, AppSkin.brass.opacity(0.16)] : [AppSkin.paper, AppSkin.ivory.opacity(0.5)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(selected ? Color(red: 0.20, green: 0.48, blue: 0.30) : AppSkin.brass, lineWidth: 0.8))
@@ -198,7 +203,7 @@ struct RootView: View {
         .font(.system(size: 16))
         .buttonStyle(AppGlassButtonStyle())
         .controlSize(.large)
-        .tint(AppSkin.victorian(skin) ? AppSkin.ink : CastStyle.accent)
+        .tint(AppSkin.victorian(skin) ? AppSkin.ink : (skin == AppSkin.floatingLight ? FloatingLight.accent : CastStyle.accent))
         .preferredColorScheme(AppSkin.victorian(skin) ? .light : nil)
         .onAppear { ConnectionNotifications.shared.prepare() }
         .sheet(isPresented: $showAddSheet, onDismiss: {
@@ -224,11 +229,13 @@ struct RootView: View {
                         .accessibilityAddTraits(appMode == "receive" ? .isSelected : [])
                 }
                 .labelStyle(.titleAndIcon)
+                .padding(skin == AppSkin.floatingLight ? 5 : 0)
+                .floatingLightSurface(in: Capsule(), enabled: skin == AppSkin.floatingLight)
                 .frame(maxWidth: .infinity)
             }
             .overlay(alignment: .trailing) {
                 Button(action: beginAdding) { Label("添加投屏", systemImage: "plus") }
-                    .labelStyle(.iconOnly).buttonStyle(AppGlassButtonStyle()).help("添加投屏").padding(.trailing, 24)
+                    .labelStyle(.iconOnly).buttonStyle(AppGlassButtonStyle(compact: true)).help("添加投屏").padding(.trailing, 24)
             }
             .padding(.horizontal, 24).padding(.vertical, 10)
     }

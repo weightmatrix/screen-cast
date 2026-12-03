@@ -47,6 +47,12 @@ private struct SharingIllustration: View {
                     Image(systemName: "display.2").font(.system(size: compact ? 28 : 36, weight: .ultraLight)).foregroundStyle(AppSkin.ink)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AppPaperBackground()).overlay { VictorianFrame() }
+            } else if skin == AppSkin.floatingLight {
+                Image(systemName: "display.2")
+                    .font(.system(size: compact ? 34 : 46, weight: .light))
+                    .foregroundStyle(FloatingLight.accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .floatingLightSurface(in: RoundedRectangle(cornerRadius: 26), enabled: true)
             } else {
             RoundedRectangle(cornerRadius: compact ? 22 : 30, style: .continuous)
                 .fill(LinearGradient(colors: [Color.blue.opacity(0.14), Color.indigo.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -500,6 +506,7 @@ struct AddStreamSheet: View {
 }
 
 private struct EditStreamSheet: View {
+    @AppStorage(AppSkin.key) private var skin = "victorian"
     let session: StreamSession
     @ObservedObject var streamer: ScreenStreamer
     @Environment(\.dismiss) private var dismiss
@@ -520,8 +527,10 @@ private struct EditStreamSheet: View {
                 .help("刷新应用列表")
                 .accessibilityLabel("刷新应用列表")
                 Text("当前：\(session.contentName)").font(.system(size: 15)).foregroundStyle(.secondary)
-                Text("已选 \(selected.count) 个").font(.system(size: 16)).foregroundStyle(.blue)
+                Text("已选 \(selected.count) 个").font(.system(size: 16))
+                    .foregroundStyle(skin == AppSkin.floatingLight ? FloatingLight.accent : .blue)
                 Button("取消") { dismiss() }
+                    .floatingLightButton(.automatic)
             }
 
             Divider()
@@ -623,6 +632,7 @@ private struct EditStreamSheet: View {
 }
 
 private struct AppGroupPicker: View {
+    @AppStorage(AppSkin.key) private var skin = "victorian"
     let group: ScreenStreamer.AppGroup
     @Binding var selected: Set<String>
     @Binding var selectedApps: [(String, SCRunningApplication)]
@@ -678,7 +688,7 @@ private struct AppGroupPicker: View {
             }
         }
         .padding(12)
-        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 14))
+        .background(.primary.opacity(skin == AppSkin.floatingLight ? 0.05 : 0.025), in: RoundedRectangle(cornerRadius: 14))
     }
 }
 

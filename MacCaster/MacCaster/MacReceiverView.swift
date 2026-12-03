@@ -27,6 +27,11 @@ struct MacReceiverView: View {
         ZStack {
             MacStreamImageView(decoder: client.decoder)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    if skin == AppSkin.floatingLight && client.frameCount == 0 {
+                        AppPaperBackground().allowsHitTesting(false)
+                    }
+                }
 
             if !drawerOpen { PresenterCameraOverlay(picture: client.presenterCamera) }
 
@@ -96,7 +101,7 @@ struct MacReceiverView: View {
                 HStack {
                     Text(LocalizedStringKey(AppPresentation.receiveWorkbench)).font(.system(size: 22, weight: .medium, design: .serif))
                     Spacer()
-                    Button { closeDrawer() } label: { Image(systemName: "xmark").frame(width: 28,height: 28) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("收起接收设置")
+                    Button { closeDrawer() } label: { Image(systemName: "xmark").frame(width: 28,height: 28) }.floatingLightButton(.plain, compact: true).foregroundStyle(.secondary).accessibilityLabel("收起接收设置")
                 }
                 Text(AppPresentation.title).font(.caption).foregroundStyle(.secondary)
                 Button { client.disconnect(); appMode = "cast" } label: { Label("投屏模式", systemImage: "arrow.up.right.video") }

@@ -50,7 +50,7 @@ struct iPadSenderView: View {
         if !compact { Spacer() }
         Button { appMode = "receive" } label: {
             Label(LocalizedStringKey(AppPresentation.receiveWorkbench), systemImage: "arrow.down.left")
-        }.buttonStyle(.bordered).controlSize(.large)
+        }.floatingLightButton(.bordered).controlSize(.large)
     }
 
     var body: some View {
@@ -79,7 +79,7 @@ struct iPadSenderView: View {
                                     fps = preset.fps
                                     resolution = preset.broadcastDimension
                                     saveConfiguration()
-                                }.buttonStyle(.bordered)
+                                }.floatingLightButton(.bordered)
                             }
                         }
                         VStack(alignment: .leading, spacing: 10) {
@@ -131,6 +131,7 @@ struct iPadSenderView: View {
                     Text("话筒需先在系统广播面板打开麦克风；此处可随时静音或恢复。").foregroundStyle(.secondary)
                     HStack(spacing: 18) {
                         SystemBroadcastButton().frame(width: 64, height: 64)
+                            .floatingLightSurface(in: Circle(), enabled: skin == AppSkin.floatingLight)
                             .allowsHitTesting((active || account.senderConfigured) && MatchingCode.isValid(code) && configurationReady).opacity((active || account.senderConfigured) && MatchingCode.isValid(code) && configurationReady ? 1 : 0.35)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(active ? "停止屏幕广播" : "开始屏幕广播").font(.system(size: 21, weight: .semibold))
@@ -165,6 +166,7 @@ struct iPadSenderView: View {
                 }.disabled(pendingSubmission != nil)
                 VStack(alignment: .leading, spacing: 16) {
                     Button { showDiagnostics.toggle() } label: { Label("诊断", systemImage: "waveform.path.ecg") }
+                        .floatingLightButton(.automatic)
                     if showDiagnostics {
                         Text("本机地址：\(localIPs.isEmpty ? "—" : localIPs)")
                         Text("局域网信令端口 \(active && signalPort > 0 ? String(signalPort) : "未监听") · 广域网 IP 信令端口 \(active && internetPort > 0 ? String(internetPort) : "未监听")")
@@ -182,8 +184,8 @@ struct iPadSenderView: View {
             }.font(.system(size: 18)).padding(compact ? 16 : 32).frame(maxWidth: 900)
                 .frame(maxWidth: .infinity)
         }
-        .background { if AppSkin.victorian(skin) { AppPaperBackground().ignoresSafeArea() } else { Color(red: 0.035, green: 0.05, blue: 0.075).ignoresSafeArea() } }
-        .tint(AppSkin.victorian(skin) ? AppSkin.ink : Color(red: 0.34, green: 0.70, blue: 1))
+        .background { if skin == AppSkin.floatingLight || AppSkin.victorian(skin) { AppPaperBackground().ignoresSafeArea() } else { Color(red: 0.035, green: 0.05, blue: 0.075).ignoresSafeArea() } }
+        .tint(AppSkin.victorian(skin) ? AppSkin.ink : (skin == AppSkin.floatingLight ? FloatingLight.accent : Color(red: 0.34, green: 0.70, blue: 1)))
         .onReceive(timer) { _ in refreshStatus() }
         .task {
             BonjourDiscovery.shared.start()
@@ -311,7 +313,7 @@ struct iPadSenderView: View {
                 Text(value).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
             }
             Spacer()
-            Button("复制") { UIPasteboard.general.string = value }.accessibilityLabel("复制\(title)网页接收地址")
+            Button("复制") { UIPasteboard.general.string = value }.floatingLightButton(.automatic).accessibilityLabel("复制\(title)网页接收地址")
             ReceiverQRCodeButton(route: title, address: value)
         }
     }

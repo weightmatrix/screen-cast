@@ -14,8 +14,11 @@
         CD7200000000000000000042 = {isa = PBXBuildFile; fileRef = CD7200000000000000000004; };
         CD7200000000000000000041 = {isa = PBXBuildFile; fileRef = CD7200000000000000000004; };
         CD7200000000000000000033 = {isa = PBXBuildFile; fileRef = CD7200000000000000000003; };
+        F10200000000000000000013 = {isa = PBXBuildFile; fileRef = F10200000000000000000001; };
         CD7200000000000000000032 = {isa = PBXBuildFile; fileRef = CD7200000000000000000003; };
+        F10200000000000000000012 = {isa = PBXBuildFile; fileRef = F10200000000000000000001; };
         CD7200000000000000000031 = {isa = PBXBuildFile; fileRef = CD7200000000000000000003; };
+        F10200000000000000000011 = {isa = PBXBuildFile; fileRef = F10200000000000000000001; };
         CD7200000000000000000023 = {isa = PBXBuildFile; fileRef = CD7200000000000000000002; };
         CD7200000000000000000022 = {isa = PBXBuildFile; fileRef = CD7200000000000000000002; };
         CD7200000000000000000021 = {isa = PBXBuildFile; fileRef = CD7200000000000000000002; };
@@ -148,6 +151,7 @@
         CD4600000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLessonRecorder.swift; sourceTree = "<group>"; };
         CD4600000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionRecovery.swift; sourceTree = "<group>"; };
 		AC4000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPresentation.swift; sourceTree = "<group>"; };
+		F10200000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSkin.swift; sourceTree = "<group>"; };
         FA0000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAudio.swift; sourceTree = "<group>"; };
 		BF0000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBenchmark.swift; sourceTree = "<group>"; };
 		EE0000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVideo.swift; sourceTree = "<group>"; };
@@ -259,6 +263,7 @@
                 FA0000000000000000000001,
 				68AA5B2BA8654707A8998047 /* StreamFormat.swift */,
 				AC4000000000000000000001,
+				F10200000000000000000001,
 				6E8EDFCBCC1340C4A716C8EC /* AppIdentity.xcconfig */,
 				BA23BCF5612541508AE0676B /* BroadcastSettings.swift */,
 			);
@@ -498,6 +503,7 @@
                 EE0000000000000000000002,
                 CD6900000000000000000031,
                 CD7200000000000000000031,
+                F10200000000000000000011,
                 CD7200000000000000000021,
                 CD7200000000000000000011,
                 CD5100000000000000000011,
@@ -524,6 +530,7 @@
                 EE0000000000000000000003,
                 CD6900000000000000000032,
                 CD7200000000000000000032,
+                F10200000000000000000012,
                 CD7200000000000000000022,
                 CD7200000000000000000012,
                 CD5100000000000000000012,
@@ -556,6 +563,7 @@
                 EE0000000000000000000004,
                 CD6900000000000000000033,
                 CD7200000000000000000033,
+                F10200000000000000000013,
                 CD7200000000000000000023,
                 CD7200000000000000000013,
                 CD5100000000000000000013,
