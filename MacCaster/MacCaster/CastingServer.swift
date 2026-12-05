@@ -260,6 +260,7 @@ final class CastingServer: ObservableObject {
         host.onChanged = { [weak self] in self?.notifyClientCountChanged() }
         host.onRegistered = { [weak self] in self?.onInternetStatus?("公网邀请已就绪 · 等待密码验证与申请") }
         host.onError = { [weak self] in self?.onInternetStatus?($0) }
+        onInternetStatus?("正在登记公网邀请…")
         host.start()
     }
 

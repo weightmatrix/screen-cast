@@ -1595,6 +1595,9 @@ final class NativeVideoHost: @unchecked Sendable {
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var retry: DispatchWorkItem?
+    private var heartbeat: DispatchWorkItem?
+    private var heartbeatDeadline: DispatchWorkItem?
+    private var registrationDeadline: DispatchWorkItem?
     private var stopped = false
     private var bytes = 0
     var videos: [NativeVideoPeer] { Array(peers.values) }
@@ -1624,6 +1627,42 @@ final class NativeVideoHost: @unchecked Sendable {
         send(["role":"sender", "protocol":2, "room":InternetSettings.room(code),
               "verifier":AdmissionCredentials.verifier(password: password, invitation: code), "device":DeviceAuditMetadata.value, "access_token":token])
         read(socket)
+        let deadline = DispatchWorkItem { [weak self, weak socket] in
+            guard let socket else { return }
+            self?.lost(socket)
+        }
+        registrationDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: deadline)
+    }
+
+    private func scheduleHeartbeat(_ socket: URLSessionWebSocketTask) {
+        heartbeat?.cancel()
+        let work = DispatchWorkItem { [weak self, weak socket] in
+            guard let self, let socket, self.socket === socket, !self.stopped else { return }
+            let deadline = DispatchWorkItem { [weak self, weak socket] in
+                guard let socket else { return }
+                self?.lost(socket)
+            }
+            self.heartbeatDeadline = deadline
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
+            socket.sendPing { [weak self, weak socket] error in
+                DispatchQueue.main.async {
+                    guard let self, let socket, self.socket === socket, !self.stopped else { return }
+                    self.heartbeatDeadline?.cancel()
+                    self.heartbeatDeadline = nil
+                    if error != nil { self.lost(socket) }
+                    else { self.scheduleHeartbeat(socket) }
+                }
+            }
+        }
+        heartbeat = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: work)
+    }
+
+    private func cancelLivenessChecks() {
+        registrationDeadline?.cancel(); registrationDeadline = nil
+        heartbeat?.cancel(); heartbeat = nil
+        heartbeatDeadline?.cancel(); heartbeatDeadline = nil
     }
     func respond(_ id: String, accept: Bool) {
         guard pending.contains(id), !accepted.contains(id) else { return }
@@ -1642,12 +1681,14 @@ final class NativeVideoHost: @unchecked Sendable {
     }
     func stop() {
         stopped = true; retry?.cancel()
+        cancelLivenessChecks()
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         session?.invalidateAndCancel(); session = nil
         for id in Set(peers.keys).union(pending).union(accepted) { remove(id) }
     }
     private func lost(_ old: URLSessionWebSocketTask) {
         guard socket === old, !stopped else { return }
+        cancelLivenessChecks()
         socket = nil; session?.invalidateAndCancel(); session = nil
         for id in Set(peers.keys).union(pending).union(accepted) where !connected.contains(id) { remove(id) }
         onError?("公网邀请暂时断开，正在重新登记；已连接画面保持直传")
@@ -1675,7 +1716,12 @@ final class NativeVideoHost: @unchecked Sendable {
                     guard self.bytes <= 2 * 1024 * 1024, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { self.lost(socket); return }
                     let id = object["id"] as? String ?? ""
                     switch object["type"] as? String {
-                    case "waiting": self.onRegistered?()
+                    case "waiting":
+                        guard self.registrationDeadline != nil else { break }
+                        self.registrationDeadline?.cancel()
+                        self.registrationDeadline = nil
+                        self.scheduleHeartbeat(socket)
+                        self.onRegistered?()
                     case "request":
                         guard id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
                               let text = object["application"] as? String, let application = AdmissionCredentials.application(text),
