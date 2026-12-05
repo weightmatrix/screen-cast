@@ -55,6 +55,17 @@
       if(!('setSinkId' in HTMLMediaElement.prototype)) notes('此浏览器由系统选择喇叭，无法在网页指定输出设备。');
     }catch(_){notes('无法读取声音设备，请检查浏览器权限。');}
   }
+  function audioError(error, output=false) {
+    const name=error?.name||'', msg=String(error?.message||'');
+    if(/[\u4e00-\u9fff]/.test(msg)) return msg;
+    if(name==='NotAllowedError'||name==='SecurityError'||/not allowed|permission/i.test(msg))
+      return output?'浏览器不允许切换喇叭，请检查浏览器或系统权限。':'浏览器拒绝了话筒权限，请在网站设置中允许话筒后再点击开启。';
+    if(name==='NotFoundError'||name==='OverconstrainedError')
+      return output?'未找到所选喇叭设备，请改用系统默认设备。':'未找到可用话筒，请检查设备连接或选择系统默认。';
+    if(name==='NotReadableError'||name==='AbortError')
+      return output?'喇叭设备正被占用或切换中断，请重试。':'话筒被其他应用占用或启动中断，请重试。';
+    return output?'切换喇叭失败，请在系统声音设置中选择输出设备。':'无法开启话筒，请检查设备和浏览器权限。';
+  }
   async function startCapture() {
     const currentGeneration=++generation;
     if(!navigator.mediaDevices?.getUserMedia) throw Error('话筒需要浏览器权限和安全地址；请使用HTTPS或原生App。');
@@ -107,18 +118,18 @@
     try {
       if(el('voice-toggle').checked) await replaceMic();
       else {const sender=active?.pc.getSenders().find(x=>x.track?.kind==='audio'); if(sender)await sender.replaceTrack(null);if(!testing)stopCapture();notes('话筒已关闭。');}
-    }catch(error){if(action===micAction){el('voice-toggle').checked=false;stopCapture();notes(error.message);}}
+    }catch(error){if(action===micAction){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(audioError(error));}}
   };
   syncMicrophoneButton();
   el('voice-test').onchange=async()=>{
     testing=el('voice-test').checked;syncMicrophoneButton();
     try{if(testing && !microphone) await startCapture();else if(!testing && !el('voice-toggle').checked)stopCapture();}
-    catch(error){testing=false;el('voice-test').checked=false;notes(error.message);}
+    catch(error){testing=false;el('voice-test').checked=false;syncMicrophoneButton();notes(audioError(error));}
   };
   el('voice-test-button').onclick=()=>{el('voice-test').checked=!el('voice-test').checked;return el('voice-test').onchange();};
-  el('voice-input').onchange=async()=>{store('touping-input-device',el('voice-input').value);try{if(el('voice-toggle').checked)await replaceMic();else if(testing)await startCapture();}catch(error){el('voice-toggle').checked=false;stopCapture();notes(error.message);}};
+  el('voice-input').onchange=async()=>{store('touping-input-device',el('voice-input').value);try{if(el('voice-toggle').checked)await replaceMic();else if(testing)await startCapture();}catch(error){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(audioError(error));}};
   el('voice-input').onfocus=devices;
-  el('voice-output').onchange=async()=>{store('touping-output-device',el('voice-output').value);try{if(!el('video').setSinkId)throw Error('请在系统声音设置选择喇叭。');await el('video').setSinkId(el('voice-output').value);}catch(error){notes(error.message);}};
+  el('voice-output').onchange=async()=>{store('touping-output-device',el('voice-output').value);try{if(!el('video').setSinkId)throw Error('请在系统声音设置选择喇叭。');await el('video').setSinkId(el('voice-output').value);}catch(error){notes(audioError(error,true));}};
   el('speaker-test').onclick=async()=>{
     // Short, local test tone; nothing is transmitted to other participants.
     try {
@@ -142,7 +153,7 @@
     if(active!==s || s.closed || !s.connected || !s.roomReady || s.micStarting || !el('voice-toggle').checked) return;
     if(microphone?.getAudioTracks().some(track=>s.pc.getSenders().some(sender=>sender.track===track))) return;
     s.micStarting=true;const action=micAction;
-    replaceMic().catch(error=>{if(active===s && action===micAction){el('voice-toggle').checked=false;stopCapture();notes(error.message);}}).finally(()=>{s.micStarting=false;});
+    replaceMic().catch(error=>{if(active===s && action===micAction){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(error?.name==='NotAllowedError'?'已连接，请手动点击“话筒”按钮开启发言（浏览器要求手动授权）。':audioError(error));}}).finally(()=>{s.micStarting=false;});
   }
   globalThis.ToupingRoom={
     ready, nickname:name,
