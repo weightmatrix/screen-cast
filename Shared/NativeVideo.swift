@@ -973,7 +973,7 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
         captureSource = source
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
-        config.iceServers = internet ? [RTCIceServer(urlStrings: [InternetSettings.stunURL, "stun:stun.cloudflare.com:3478"])] : []
+        config.iceServers = internet ? [RTCIceServer(urlStrings: [InternetSettings.stunURL])] : []
         config.iceTransportPolicy = .all
         config.candidateNetworkPolicy = .all
         config.continualGatheringPolicy = .gatherContinually
@@ -1027,11 +1027,24 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
             _ = peer?.addTransceiver(of: .video, init: options)
         }
     }
+    private var directDeadline: CFAbsoluteTime = 0
     private func armTimeout() {
         guard timeout == nil else { return }
+        let seconds: TimeInterval = relayEnabled ? 35 : 6
+        directDeadline = relayEnabled ? 0 : CFAbsoluteTimeGetCurrent() + seconds
         let work = DispatchWorkItem { [weak self] in self?.directFailure() }
         timeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+    private func accelerateDirectTimeoutIfGathered() {
+        guard !closed, !connected, !relayEnabled, !directFailed, !videoOnly else { return }
+        let target = CFAbsoluteTimeGetCurrent() + 3
+        guard directDeadline > target else { return }
+        directDeadline = target
+        timeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.directFailure() }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
     func quality(bitrate: Int, fps: Int, prefersMotion: Bool = false) {
         self.bitrate = relayEnabled ? min(bitrate, 3_000_000) : bitrate
@@ -1477,6 +1490,7 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {
         if internet { PerformanceDisk.shared.write("native.iceGather id=\(id) state=\(newState.rawValue)") }
+        if newState == .complete { DispatchQueue.main.async { [weak self] in self?.accelerateDirectTimeoutIfGathered() } }
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
         guard relayEnabled || !candidate.sdp.contains(" typ relay") else { return }

@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 122', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 123', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：122\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：123\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 122\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 123\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -354,7 +354,8 @@
       s.auditSession = packet.session_id;
       report(s, 'attempt');
       clearTimeout(s.timeout);
-      s.timeout=setTimeout(()=>requestRelay(s),35000);
+      s.deadline=Date.now()+6000;
+      s.timeout=setTimeout(()=>requestRelay(s),6000);
     } else if(packet.type === 'relay_failed') {
       // Each side independently waits for its own failed ICE attempt.
     } else if(packet.type === 'relay_denied') {
@@ -366,7 +367,8 @@
       s.relayEnabled=true; s.deadline=Date.now()+35000; s.relayAwaitingOffer=true; s.ice=[]; clearTimeout(s.timeout); send(s,{type:'relay_ready'});
       s.timeout=setTimeout(()=>fail(s,Error('服务器中转连接超时')),35000); status('正在连接服务器中转…');
     } else if (packet.type === 'offer') {
-      s.paired=true; s.awaitingApproval=false; clearTimeout(s.timeout); s.deadline=Date.now()+35000; s.timeout=setTimeout(()=>requestRelay(s),35000); status(s.relayEnabled?'正在建立服务器中转…':'配对成功，正在检查设备直连…');
+      const waitMs = s.relayEnabled ? 35000 : 6000;
+      s.paired=true; s.awaitingApproval=false; clearTimeout(s.timeout); s.deadline=Date.now()+waitMs; s.timeout=setTimeout(()=>requestRelay(s),waitMs); status(s.relayEnabled?'正在建立服务器中转…':'配对成功，正在检查设备直连…');
       for(const candidate of packet.sdp.match(/^a=candidate:.*$/gm) || []) tally(s.remoteCandidates,candidate.slice(2));
       diagnostics(s);
       s.cameraOffer = cameraOffer(packet.sdp);
@@ -464,7 +466,7 @@
     if(!window.RTCPeerConnection) return status('此浏览器不支持网页接收，请使用新版 Safari、Chrome 或 Edge');
     if(!local && !crypto.subtle) return status('请使用 HTTPS 地址及新版浏览器接收');
     let pc;
-    try {pc=new RTCPeerConnection({iceServers:local?[]:[{urls:'stun:67.216.201.61:3478'},{urls:'stun:stun.cloudflare.com:3478'}]});}
+    try {pc=new RTCPeerConnection({iceServers:local?[]:[{urls:'stun:49.233.174.254:3479'}]});}
     catch(_) {return status('浏览器无法建立直连，请检查网络权限或换用新版浏览器');}
     const counters=()=>({seen:new Set(),v4:0,v6:0,mdns:0});
     const s={pc,verifier,application,nickname,paired:false,localCandidates:counters(),remoteCandidates:counters(),stunErrors:0,
@@ -510,8 +512,18 @@
     s.mediaClock=setInterval(()=>sampleMedia(s),2000);
     s.pc.onicecandidate=event=>{if(event.candidate) try {tally(s.localCandidates,event.candidate.candidate); diagnostics(s); send(s,{type:'candidate',candidate:event.candidate.candidate,mid:event.candidate.sdpMid,line:event.candidate.sdpMLineIndex});} catch(error){fail(s,error);}};
     s.pc.onicecandidateerror=event=>{s.stunErrors++; s.stunCode=event.errorCode; if(current===s) diagnostics(s);};
-    s.pc.onicegatheringstatechange=()=>{if(current===s) diagnostics(s);};
-    s.pc.oniceconnectionstatechange=()=>{if(current===s) mediaStatus(s);};
+    s.pc.onicegatheringstatechange=()=>{
+      if(current!==s || s.closed) return;
+      if(s.pc.iceGatheringState==='complete' && s.paired && !s.connected && !s.relayEnabled && !s.relayFailed && s.deadline > Date.now()+3000) {
+        clearTimeout(s.timeout); s.deadline=Date.now()+3000; s.timeout=setTimeout(()=>requestRelay(s),3000);
+      }
+      diagnostics(s);
+    };
+    s.pc.oniceconnectionstatechange=()=>{
+      if(current!==s || s.closed) return;
+      mediaStatus(s);
+      if(s.pc.iceConnectionState==='failed' && !s.connected) requestRelay(s);
+    };
     s.pc.onconnectionstatechange=()=>{
       if(current!==s || s.closed) return;
       const state=s.pc.connectionState;
