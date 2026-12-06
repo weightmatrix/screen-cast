@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 123', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 124', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：123\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：124\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 123\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 124\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -216,9 +216,10 @@
     if(pictureReady(s)) {
       if(!s.picture) {s.picture=true;status('已连接 · 已收到画面');}
     } else if(!s.picture && performance.now()-s.connectedAt>=12000) {
-      if(s.playError) status('已直连，但播放器尚未播放；请点击“播放画面”');
-      else if(!s.stream?.getVideoTracks().length) status('已直连，但没有收到视频轨道；请检查投送端是否仍在分享');
-      else if(s.media && s.media.bytesReceived===0) status('已直连，但没有收到视频数据；请检查投送端是否仍在分享');
+      const videoTrack = s.stream?.getVideoTracks()[0];
+      if(!videoTrack) status('已直连，但没有收到视频轨道；请检查投送端是否仍在分享');
+      else if(video.paused && s.playError) status('已直连，但播放器尚未播放；请点击“播放画面”');
+      else if((s.media && s.media.bytesReceived===0) || (!s.media && videoTrack.muted)) status('已直连，但投送端尚未发出画面数据；请检查发送端是否已开始共享及录屏权限');
       else if(s.media && s.media.framesDecoded===0) status('已直连，视频尚未解码；请复制下方连接诊断');
       else if(video.paused) status('已直连，但播放器尚未播放；请点击“播放画面”');
       else status('已直连，仍未显示画面；请复制下方连接诊断');
@@ -234,6 +235,7 @@
     const settle = error => {
       if (current !== s || s.closed || s.playPending !== attempt) return;
       s.playPending = null;
+      if (error?.name === 'AbortError' && !video.paused) { s.playError = ''; mediaStatus(s); return; }
       s.playError = error ? (['NotAllowedError','NotSupportedError','AbortError'].includes(error.name) ? error.name : '播放失败') : '';
       mediaStatus(s);
     };
@@ -489,13 +491,14 @@
       }
       if(!stream.getTracks().includes(event.track))stream.addTrack(event.track);
       // Attach a populated stream: Safari may not activate an initially empty stream.
+      s.playPending = null; s.playError = '';
       $('video').srcObject=new MediaStream(stream.getTracks());
       $('play').disabled=false;
       // Optional audio metering must never prevent video playback.
       try {window.ToupingRoom?.track(s,stream);} catch(_) {s.meterError=true;}
       event.track.addEventListener('unmute',()=>{playVideo(s);diagnostics(s);},{signal:s.abort.signal});
       event.track.addEventListener('ended',()=>diagnostics(s),{signal:s.abort.signal});
-      playVideo(s);mediaStatus(s);
+      playVideo(s, true);mediaStatus(s);
     };
     for(const name of ['loadeddata','playing','resize','pause','waiting','error']) {
       $('video').addEventListener(name,()=>{
