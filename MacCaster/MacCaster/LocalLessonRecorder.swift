@@ -20,11 +20,19 @@ struct RecordingNameFormat {
         let allowed = prefix.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !"/:\\\"<>|?*".unicodeScalars.contains($0) }
         let clean = String(String.UnicodeScalarView(allowed)).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         let title = clean.isEmpty ? "录课" : String(clean.prefix(48))
-        let format = (year ? "yyyy" : "") + (month ? "MM" : "") + (time ? "HHmm" : "")
-        guard !format.isEmpty else { return title }
+        let dateFormat = (year ? "yy" : "") + (month ? "MMdd" : "")
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = timeZone; formatter.dateFormat = format
-        return title + "·" + formatter.string(from: date)
+        formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = timeZone
+        var parts = [title]
+        if !dateFormat.isEmpty {
+            formatter.dateFormat = dateFormat
+            parts.append(formatter.string(from: date))
+        }
+        if time {
+            formatter.dateFormat = "HHmm"
+            parts.append(formatter.string(from: date))
+        }
+        return parts.joined(separator: "·")
     }
 }
 
@@ -112,8 +120,8 @@ final class LocalLessonRecorder: ObservableObject, @unchecked Sendable {
         }
         func publish() throws -> URL {
             // moveItem refuses existing destinations; concurrent send/receive writers never overwrite a lesson.
-            for suffix in 1...10000 {
-                let name = suffix == 1 ? stem : "\(stem) (\(suffix))"
+            for suffix in 0...10000 {
+                let name = suffix == 0 ? stem : "\(stem)（\(suffix)）"
                 let destination = folder.appendingPathComponent(name + ".mp4")
                 do { try FileManager.default.moveItem(at: writer.outputURL, to: destination); return destination }
                 catch {
@@ -467,7 +475,7 @@ struct RecordingFolderSettings: View {
                 .frame(maxWidth: 360, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("年份", isOn: $year).toggleStyle(OrnamentalToggleStyle())
-                Toggle("月份", isOn: $month).toggleStyle(OrnamentalToggleStyle())
+                Toggle("月日", isOn: $month).toggleStyle(OrnamentalToggleStyle())
                 Toggle("时间（小时和分）", isOn: $time).toggleStyle(OrnamentalToggleStyle())
             }
             Text("示例：" + RecordingNameFormat(prefix: prefix, year: year, month: month, time: time).name(at: Date()) + ".mp4").font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -486,6 +494,8 @@ final class CastingAppearanceIcon {
     static let shared = CastingAppearanceIcon()
     private var appearanceObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
+    private var appearanceTimer: Timer?
+    private var appliedIconName: String?
 
     func start() {
         guard appearanceObserver == nil else { return }
@@ -495,16 +505,25 @@ final class CastingAppearanceIcon {
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.refresh() } }
+        // Recover if the automatic appearance notification is missed overnight.
+        let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        appearanceTimer = timer
         refresh()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.refresh() }
     }
 
     func refresh() {
-        let style = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleInterfaceStyle"] as? String
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        let style = CFPreferencesCopyValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? String
         let name = style == "Dark" ? "MacIcon-Night-1024" : "MacIcon-1024"
-        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+        guard name != appliedIconName,
+              let url = Bundle.main.url(forResource: name, withExtension: "png"),
               let image = NSImage(contentsOf: url), image.isValid else { return }
         NSApp.applicationIconImage = image
+        appliedIconName = name
         NSLog("Casting appearance icon: %@", name)
     }
 }

@@ -102,14 +102,21 @@ enum BaiduTransport {
         guard try localStamp(file) == stamp else { throw DriveError.message("本地文件上传后发生变化，已保留") }
         try FileManager.default.removeItem(at: file)
     }
+    static func isConfirmedRemotePath(_ returned: String?, in directory: String) -> Bool {
+        guard let returned else { return false }
+        let prefix = (directory == "/" ? "" : directory) + "/"
+        guard returned.hasPrefix(prefix) else { return false }
+        let name = String(returned.dropFirst(prefix.count))
+        return !name.isEmpty && !name.contains("/")
+    }
     static func upload(_ file: URL, directory: String, token: String) async throws {
         let (size, hashes) = try await Task.detached(priority: .utility) { try self.hashes(file) }.value
         let remote = (directory == "/" ? "" : directory) + "/" + file.lastPathComponent
         let blockList = String(data: try JSONSerialization.data(withJSONObject: hashes), encoding: .utf8)!
-        var values = ["path": remote, "size": String(size), "isdir": "0", "block_list": blockList, "rtype": "0", "autoinit": "1"]
+        var values = ["path": remote, "size": String(size), "isdir": "0", "block_list": blockList, "rtype": "1", "autoinit": "1"]
         let pre = try await request(url("/rest/2.0/xpan/file", token: token, parameters: ["method": "precreate"]), form: values)
         if pre["return_type"] as? Int == 2 {
-            guard pre["size"] as? Int64 == size, pre["path"] as? String == remote else {
+            guard pre["size"] as? Int64 == size, isConfirmedRemotePath(pre["path"] as? String, in: directory) else {
                 throw DriveError.message("网盘秒传结果未能确认文件大小和路径，本地录课已保留")
             }
             return
@@ -129,7 +136,7 @@ enum BaiduTransport {
         }
         values["uploadid"] = uploadID; values.removeValue(forKey: "autoinit")
         let result = try await request(url("/rest/2.0/xpan/file", token: token, parameters: ["method": "create"]), form: values)
-        guard result["size"] as? Int64 == size, result["path"] as? String == remote else { throw DriveError.message("网盘文件校验未通过，请保留本地录课并检查网盘") }
+        guard result["size"] as? Int64 == size, isConfirmedRemotePath(result["path"] as? String, in: directory) else { throw DriveError.message("网盘文件校验未通过，请保留本地录课并检查网盘") }
     }
 }
 
