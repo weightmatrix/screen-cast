@@ -107,7 +107,7 @@ final class ReceiverFormMemory: ObservableObject {
         defaults.set(keys, forKey: "receiver.profile.keys")
     }
     private static func query(_ key: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Han.touping.receiver-password", kSecAttrAccount as String: key]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Han.touping.receiver-password", kSecAttrAccount as String: key, kSecUseDataProtectionKeychain as String: true]
     }
     static func read(_ key: String) -> String {
         var request = query(key); request[kSecReturnData as String] = true; request[kSecMatchLimit as String] = kSecMatchLimitOne

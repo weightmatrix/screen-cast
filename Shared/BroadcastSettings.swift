@@ -9,7 +9,8 @@ final class BroadcastStore {
     private func query(_ key: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service, kSecAttrAccount as String: key,
-         kSecAttrAccessGroup as String: group]
+         kSecAttrAccessGroup as String: group,
+         kSecUseDataProtectionKeychain as String: true]
     }
     private func value(_ key: String) -> Any? {
         guard !group.isEmpty else { return nil }

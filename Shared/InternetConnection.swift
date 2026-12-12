@@ -8,7 +8,7 @@ import Darwin
 
 /// Sender password is kept in the app's private Keychain, never in invitation URLs or defaults.
 enum ConnectionPasswordStore {
-    private static var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"Han.touping.connection-password", kSecAttrAccount as String:"sender"] }
+    private static var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"Han.touping.connection-password", kSecAttrAccount as String:"sender", kSecUseDataProtectionKeychain as String:true] }
     static func read() -> String {
         var item = query; item[kSecReturnData as String] = true; item[kSecMatchLimit as String] = kSecMatchLimitOne
         var value: CFTypeRef?
@@ -243,7 +243,7 @@ final class CastAccount: ObservableObject {
         return token
     }
     private let base = URL(string: "https://zhibenwang.com/api/")!
-    private var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"Han.touping.account", kSecAttrAccount as String:"jwt"] }
+    private var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"Han.touping.account", kSecAttrAccount as String:"jwt", kSecUseDataProtectionKeychain as String:true] }
     private func tokens() -> [String: String] {
         #if os(iOS)
         let sharedRefresh = BroadcastSettings.store.string(forKey:"account.refresh") ?? ""

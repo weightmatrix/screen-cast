@@ -165,7 +165,7 @@ enum BaiduTransport {
     private var authID = UUID()
     private var refreshWork: Task<String, Error>?
     private var folderSink: AnyCancellable?
-    private let keyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Han.touping.baidu.oauth", kSecAttrAccount as String: "user"]
+    private let keyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Han.touping.baidu.oauth", kSecAttrAccount as String: "user", kSecUseDataProtectionKeychain as String: true]
     var loggedIn: Bool { credentials != nil }
     override init() {
         super.init()
