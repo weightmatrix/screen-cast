@@ -1627,9 +1627,55 @@ final class NativeVideoHost: @unchecked Sendable {
             let token = await CastAccount.validAccessToken()
             guard let self else { return }; self.starting = false
             guard !self.stopped, self.socket == nil else { return }
-            guard !token.isEmpty else { self.onError?("投屏必须登录，请在设置中重新登录"); return }
+            guard !token.isEmpty else {
+                if CastAccount.hasSession {
+                    self.onError?("公网邀请正在重新验证登录，稍后自动重试")
+                    self.scheduleRetry(after: 5)
+                } else {
+                    self.onError?("投屏必须登录，请在设置中重新登录")
+                }
+                return
+            }
             self.register(token:token)
         }
+    }
+
+    func ensureAlive() {
+        guard !stopped else { return }
+        if socket == nil {
+            retry?.cancel(); retry = nil
+            start()
+            return
+        }
+        guard let socket, registrationDeadline == nil, heartbeatDeadline == nil else { return }
+        heartbeat?.cancel(); heartbeat = nil
+        let deadline = DispatchWorkItem { [weak self, weak socket] in
+            guard let socket else { return }
+            self?.lost(socket)
+        }
+        heartbeatDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: deadline)
+        socket.sendPing { [weak self, weak socket] error in
+            DispatchQueue.main.async {
+                guard let self, let socket, self.socket === socket, !self.stopped else { return }
+                self.heartbeatDeadline?.cancel()
+                self.heartbeatDeadline = nil
+                if error != nil { self.lost(socket) }
+                else { self.scheduleHeartbeat(socket) }
+            }
+        }
+    }
+
+    private func scheduleRetry(after delay: TimeInterval) {
+        guard !stopped else { return }
+        retry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.retry = nil
+            self.start()
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
     private func register(token:String) {
         bytes = 0
@@ -1706,8 +1752,7 @@ final class NativeVideoHost: @unchecked Sendable {
         socket = nil; session?.invalidateAndCancel(); session = nil
         for id in Set(peers.keys).union(pending).union(accepted) where !connected.contains(id) { remove(id) }
         onError?("公网邀请暂时断开，正在重新登记；已连接画面保持直传")
-        let work = DispatchWorkItem { [weak self] in self?.start() }; retry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+        scheduleRetry(after: 3)
     }
     private func send(_ packet: [String: Any]) {
         guard !stopped, let socket, let data = NativeVideo.packet(packet) else { return }
@@ -1748,7 +1793,20 @@ final class NativeVideoHost: @unchecked Sendable {
                         self.audits[id] = DirectConnectionAudit(sessionID: id, sending: true, route: "internet_code")
                         peer.sendSignal = { [weak self] packet in
                             var object = packet; object["id"] = id
-                            if packet["type"] as? String == "relay_config" { object["access_token"] = CastAccount.accessToken }
+                            if packet["type"] as? String == "relay_config" {
+                                let token = CastAccount.accessToken
+                                if !token.isEmpty {
+                                    object["access_token"] = token
+                                    self?.send(object)
+                                } else {
+                                    Task { @MainActor [weak self] in
+                                        var refreshed = object
+                                        refreshed["access_token"] = await CastAccount.validAccessToken()
+                                        self?.send(refreshed)
+                                    }
+                                }
+                                return
+                            }
                             self?.send(object)
                         }
                         peer.onConnected = { [weak self, weak peer] in

@@ -11,7 +11,29 @@ final class DiscoveryBroadcaster {
 
     func start() {
         #if !os(iOS)
-        guard socketFd < 0 else { return }
+        if socketFd < 0 { openSocket() }
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.broadcast()
+        }
+        RunLoop.main.add(timer!, forMode: .common)
+        #endif
+    }
+
+    func resetSocket() {
+        #if !os(iOS)
+        guard timer != nil else { return }
+        if socketFd >= 0 {
+            Darwin.close(socketFd)
+            socketFd = -1
+        }
+        openSocket()
+        broadcast()
+        #endif
+    }
+
+    #if !os(iOS)
+    private func openSocket() {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { return }
         var yes: Int32 = 1
@@ -19,12 +41,8 @@ final class DiscoveryBroadcaster {
         var reuse: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
         socketFd = fd
-        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.broadcast()
-        }
-        RunLoop.main.add(timer!, forMode: .common)
-        #endif
     }
+    #endif
 
     func stop() {
         timer?.invalidate()
@@ -41,9 +59,14 @@ final class DiscoveryBroadcaster {
     }
 
     private func broadcast() {
-        guard socketFd >= 0, !entries.isEmpty else { return }
+        #if !os(iOS)
+        guard !entries.isEmpty else { return }
+        if socketFd < 0 { openSocket() }
+        guard socketFd >= 0 else { return }
         let ips = CastingServer.localIPInfos
         let destinations = broadcastAddresses()
+        var anySuccess = false
+        var lastErrno: Int32 = 0
         for entry in entries {
             let ipArray = ips.map { ["ip": $0.ip, "priority": $0.priority] }
             let object: [String: Any] = [
@@ -59,14 +82,22 @@ final class DiscoveryBroadcaster {
                 addr.sin_port = Self.udpPort.bigEndian
                 addr.sin_addr.s_addr = destination
                 let len = socklen_t(MemoryLayout<sockaddr_in>.size)
-                _ = withUnsafePointer(to: &addr) {
+                let sent = withUnsafePointer(to: &addr) {
                     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                         sendto(socketFd, raw.baseAddress, raw.count, 0, sa, len)
                     }
                 }
+                if sent >= 0 { anySuccess = true }
+                else { lastErrno = errno }
               }
             }
         }
+        if !anySuccess && !destinations.isEmpty {
+            DiagLog.log("Discovery", "[日志] broadcast failed errno=\(lastErrno), recreating socket")
+            Darwin.close(socketFd)
+            socketFd = -1
+        }
+        #endif
     }
 
     private func broadcastAddresses() -> Set<in_addr_t> {

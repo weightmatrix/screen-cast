@@ -2,6 +2,7 @@ import Foundation
 import Combine
 #if os(macOS)
 import CoreGraphics
+import AppKit
 #endif
 import Network
 
@@ -223,13 +224,20 @@ final class CastingServer: ObservableObject {
                     guard let self, let listener, self.internetListener === listener else { return }
                     switch state {
                     case .ready: self.internetListeningPort = listener.port?.rawValue
-                    case .failed, .cancelled: self.internetListeningPort = nil
+                    case .failed:
+                        listener.cancel(); self.internetListener = nil; self.internetListeningPort = nil
+                        self.onInternetStatus?("公网 IP 监听失败；可尝试广域网匹配码")
+                        self.scheduleInternetRetry()
+                    case .cancelled:
+                        self.internetListener = nil; self.internetListeningPort = nil
                     default: break
                     }
-                    if case .failed = state { self.onInternetStatus?("公网 IP 监听失败；可尝试广域网匹配码") }
                 }
                 listener.start(queue: .main)
-            } catch { onInternetStatus?("公网 IP 监听失败；可尝试广域网匹配码") }
+            } catch {
+                onInternetStatus?("公网 IP 监听失败；可尝试广域网匹配码")
+                scheduleInternetRetry()
+            }
         }
         guard internetMatchingEnabled else {
             onInternetStatus?("广域网 IP 直连 · 不使用配对服务器")
@@ -339,13 +347,36 @@ final class CastingServer: ObservableObject {
         autoAllowObserver = NotificationCenter.default.addObserver(forName: Notification.Name("touping.autoAllowChanged"), object: nil, queue: .main) { [weak self] _ in self?.approvePendingAutomatically() }
     }
 
-    deinit { if let autoAllowObserver { NotificationCenter.default.removeObserver(autoAllowObserver) } }
+    deinit {
+        if let autoAllowObserver { NotificationCenter.default.removeObserver(autoAllowObserver) }
+        stopLifecycleMonitoring()
+    }
 
+    private func scheduleInternetRetry() {
+        guard active, internetEnabled, internetListener == nil else { return }
+        internetRetry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.active, self.internetEnabled else { return }
+            self.internetRetry = nil
+            self.startInternet()
+        }
+        internetRetry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    private var active = false
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathSignature: String?
+    #if os(macOS)
+    private var wakeObserver: NSObjectProtocol?
+    #endif
     private var startGeneration = UUID()
     func start() {
         guard CastAccount.hasSession else { lastError = "投屏必须登录，请在设置中登录"; return }
+        active = true
         bindRetryWorkItem?.cancel()
         bindRetryWorkItem = nil
+        startLifecycleMonitoring()
         guard listener == nil else { return }
         let generation = UUID(); startGeneration = generation
         let code = accessCode
@@ -400,18 +431,77 @@ final class CastingServer: ObservableObject {
     }
 
     private func scheduleBindRetry(after delay: TimeInterval, retry: Int) {
-        guard retry <= 3, listener == nil else { return }
+        guard active, listener == nil else { return }
         bindRetryWorkItem?.cancel()
+        let backoff = min(10.0, delay * pow(2.0, Double(min(max(retry - 1, 0), 4))))
         let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, self.active else { return }
             self.bindRetryWorkItem = nil
             self.bindListener(retry: retry)
         }
         bindRetryWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + backoff, execute: item)
+    }
+
+    private func startLifecycleMonitoring() {
+        if pathMonitor == nil {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                let signature = "\(path.status):\(path.availableInterfaces.filter { path.usesInterfaceType($0.type) }.map(\.name).sorted().joined(separator: ","))"
+                DispatchQueue.main.async {
+                    guard let self, self.active else { return }
+                    let changed = self.lastPathSignature != nil && self.lastPathSignature != signature
+                    self.lastPathSignature = signature
+                    if changed, path.status == .satisfied {
+                        self.recoverAfterEnvironmentChange(reason: "network-path-changed")
+                    }
+                }
+            }
+            pathMonitor = monitor
+            monitor.start(queue: DispatchQueue(label: "casting.server.path", qos: .utility))
+        }
+        #if os(macOS)
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.active else { return }
+                self.recoverAfterEnvironmentChange(reason: "system-wake")
+            }
+        }
+        #endif
+    }
+
+    private func stopLifecycleMonitoring() {
+        pathMonitor?.cancel(); pathMonitor = nil; lastPathSignature = nil
+        #if os(macOS)
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        #endif
+    }
+
+    private func recoverAfterEnvironmentChange(reason: String) {
+        DiagLog.log("Lifecycle", "[日志] recover port=\(port) reason=\(reason) running=\(isRunning) hasListener=\(listener != nil)")
+        if listener == nil {
+            bindRetryWorkItem?.cancel(); bindRetryWorkItem = nil
+            bindListener(retry: 0)
+        } else {
+            // Re-publish Bonjour service record so mDNSResponder refreshes after sleep or Wi-Fi switch.
+            listener?.service = NWListener.Service(name: LocalBonjour.name(code: accessCode, port: port), type: LocalBonjour.type)
+        }
+        #if os(macOS)
+        DiscoveryBroadcaster.shared.resetSocket()
+        #endif
+        browserServer?.ensureRunning()
+        if internetEnabled {
+            startInternet()
+            nativeHost?.ensureAlive()
+        }
     }
 
     func stop() {
+        active = false
+        stopLifecycleMonitoring()
         #if os(macOS)
         viewerCameraCleanup?.cancel(); viewerCameraCleanup = nil
         viewerCameraExpiry.removeAll(); viewerCameras.removeAll()

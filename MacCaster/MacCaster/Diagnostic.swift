@@ -29,12 +29,22 @@ final class DiagLog {
         NSLog("[\(tag)] \(msg)")
     }
 
+    private let maxLogBytes = 512 * 1024
+    private let keepLogBytes = 256 * 1024
+
     private func write(_ line: String) {
         queue.async { [weak self] in
             guard let self else { return }
             let ts = self.fmt.string(from: Date())
             let entry = "\(ts) \(line)\n"
             guard let data = entry.data(using: .utf8) else { return }
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: self.fileURL.path),
+               let size = attrs[.size] as? Int, size > self.maxLogBytes,
+               let existing = try? Data(contentsOf: self.fileURL), existing.count > self.keepLogBytes {
+                let tail = existing.suffix(self.keepLogBytes)
+                let trimmed = tail.firstIndex(of: 0x0A).map { tail[tail.index(after: $0)...] } ?? tail[...]
+                try? Data(trimmed).write(to: self.fileURL, options: .atomic)
+            }
             if let fh = try? FileHandle(forWritingTo: self.fileURL) {
                 fh.seekToEndOfFile()
                 fh.write(data)

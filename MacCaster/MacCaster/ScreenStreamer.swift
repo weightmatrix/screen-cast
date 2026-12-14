@@ -52,6 +52,11 @@ final class ScreenStreamer: NSObject, ObservableObject {
 
     private var nextPort: UInt16 = 8318
     private var didRequestCapturePermission = false
+    private var castingActivity: NSObjectProtocol?
+
+    deinit {
+        if let castingActivity { ProcessInfo.processInfo.endActivity(castingActivity) }
+    }
 
     override init() {
         let u = UserDefaults.standard
@@ -231,6 +236,17 @@ final class ScreenStreamer: NSObject, ObservableObject {
 
     func refreshBroadcast() {
         DiscoveryBroadcaster.shared.update(entries: sessions.map { ($0.code, $0.port) })
+        if sessions.isEmpty {
+            if let castingActivity {
+                ProcessInfo.processInfo.endActivity(castingActivity)
+                self.castingActivity = nil
+            }
+        } else if castingActivity == nil {
+            castingActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Active screen casting discovery and signaling"
+            )
+        }
     }
 
     func bestDisplay(for applications: [SCRunningApplication]) -> SCDisplay? {

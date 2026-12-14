@@ -36,6 +36,8 @@ final class BrowserReceiverServer {
     private let addresses: () -> [String]
     private let makePeer: () -> NativeVideoPeer
     private var listener: NWListener?
+    private var retryWork: DispatchWorkItem?
+    private var stopped = true
     private var clients: [String: Client] = [:]
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var rates: [String: [Double]] = [:]
@@ -46,20 +48,51 @@ final class BrowserReceiverServer {
         self.port = port; self.code = code; self.addresses = addresses; self.makePeer = makePeer
     }
     func start() {
+        stopped = false
+        retryWork?.cancel(); retryWork = nil
         guard listener == nil else { return }
         do {
             let listener = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: port)!)
             self.listener = listener
-            listener.stateUpdateHandler = { [weak self] state in
-                switch state { case .ready: self?.onReady?(true)
-                case .failed, .cancelled: self?.onReady?(false)
-                default: break }
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let self, let listener, self.listener === listener else { return }
+                switch state {
+                case .ready: self.onReady?(true)
+                case .failed:
+                    listener.cancel(); self.listener = nil
+                    self.onReady?(false)
+                    self.scheduleRetry()
+                case .cancelled:
+                    self.listener = nil
+                    self.onReady?(false)
+                default: break
+                }
             }
             listener.newConnectionHandler = { [weak self] in self?.accept($0) }
             listener.start(queue: .main); reap()
-        } catch { onReady?(false) }
+        } catch {
+            onReady?(false)
+            scheduleRetry()
+        }
+    }
+    func ensureRunning() {
+        guard !stopped, listener == nil else { return }
+        start()
+    }
+    private func scheduleRetry() {
+        guard !stopped, listener == nil else { return }
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.retryWork = nil
+            self.start()
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
     func stop() {
+        stopped = true
+        retryWork?.cancel(); retryWork = nil
         cleanup?.cancel(); cleanup = nil
         listener?.cancel(); listener = nil
         let active = Array(clients.values); clients.removeAll()

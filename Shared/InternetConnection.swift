@@ -239,7 +239,7 @@ final class CastAccount: ObservableObject {
         var encoded = String(parts[1]).replacingOccurrences(of:"-", with:"+").replacingOccurrences(of:"_", with:"/")
         encoded += String(repeating:"=", count:(4 - encoded.count % 4) % 4)
         guard let data = Data(base64Encoded:encoded), let object = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-              let expires = object["exp"] as? Double, expires > Date().timeIntervalSince1970 else { return "" }
+              let expires = object["exp"] as? Double, expires > Date().timeIntervalSince1970 + 30 else { return "" }
         return token
     }
     private let base = URL(string: "https://zhibenwang.com/api/")!

@@ -70,13 +70,13 @@ class Socket:
             mask = await self.reader.readexactly(4)
             raw = await self.reader.readexactly(size)
             data = bytes(n ^ mask[i % 4] for i, n in enumerate(raw))
-            self.bytes += size + 6
-            self.messages += 1
-            if self.bytes > (2 * 1024 * 1024 if self.host else MAX_TOTAL) or self.messages > (4096 if self.host else 96): raise Rejected()
             if opcode == 8: raise EOFError()
             if opcode == 9: await self.frame(10, data); continue
             if opcode == 10: continue
             if opcode != 1: raise Rejected()
+            self.bytes += size + 6
+            self.messages += 1
+            if self.bytes > (2 * 1024 * 1024 if self.host else MAX_TOTAL) or self.messages > (4096 if self.host else 96): raise Rejected()
             obj = json.loads(data)
             if not isinstance(obj, dict): raise Rejected()
             return obj
