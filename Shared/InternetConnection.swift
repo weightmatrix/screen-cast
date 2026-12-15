@@ -244,23 +244,6 @@ final class CastAccount: ObservableObject {
     }
     private let base = URL(string: "https://zhibenwang.com/api/")!
     private var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"Han.touping.account", kSecAttrAccount as String:"jwt", kSecUseDataProtectionKeychain as String:true] }
-    private var legacyQuery: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"Han.touping.account", kSecAttrAccount as String:"jwt"] }
-    private func readTokens(using baseQuery: [String: Any]) -> (OSStatus, [String: String]) {
-        var q = baseQuery; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &value)
-        guard status == errSecSuccess, let data = value as? Data,
-              let result = try? JSONDecoder().decode([String:String].self, from: data) else { return (status, [:]) }
-        return (status, result)
-    }
-    private func writeTokens(_ data: Data, using baseQuery: [String: Any]) -> OSStatus {
-        let status = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String:data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var q = baseQuery; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            return SecItemAdd(q as CFDictionary, nil)
-        }
-        return status
-    }
     private func tokens() -> [String: String] {
         #if os(iOS)
         let sharedRefresh = BroadcastSettings.store.string(forKey:"account.refresh") ?? ""
@@ -268,14 +251,11 @@ final class CastAccount: ObservableObject {
             return ["access":BroadcastSettings.store.string(forKey:"account.access") ?? "", "refresh":sharedRefresh]
         }
         #endif
-        let (status, primary) = readTokens(using: query)
-        if status == errSecSuccess { return primary }
-        #if os(macOS)
-        if status == errSecMissingEntitlement || status == errSecItemNotFound {
-            return readTokens(using: legacyQuery).1
-        }
-        #endif
-        return [:]
+        var q = query; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &value) == errSecSuccess, let data = value as? Data,
+              let result = try? JSONDecoder().decode([String:String].self, from: data) else { return [:] }
+        return result
     }
     private func saveTokens(_ values: [String: String]) throws {
         #if os(iOS)
@@ -286,13 +266,11 @@ final class CastAccount: ObservableObject {
         }
         #endif
         let data = try JSONEncoder().encode(values)
-        var status = writeTokens(data, using: query)
-        #if os(macOS)
-        if status == errSecMissingEntitlement {
-            status = writeTokens(data, using: legacyQuery)
-        }
-        #endif
-        guard status == errSecSuccess else { throw URLError(.cannotWriteToFile) }
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw URLError(.cannotWriteToFile) }
+        } else if status != errSecSuccess { throw URLError(.cannotWriteToFile) }
         #if os(iOS)
         BroadcastSettings.store.set(values["access"] ?? "", forKey:"account.access")
         BroadcastSettings.store.set(values["refresh"] ?? "", forKey:"account.refresh")
@@ -401,10 +379,6 @@ final class CastAccount: ObservableObject {
         BroadcastSettings.store.set("", forKey:"account.refresh")
         BroadcastSettings.store.set("", forKey:"broadcastCode")
         #endif
-        SecItemDelete(query as CFDictionary)
-        #if os(macOS)
-        SecItemDelete(legacyQuery as CFDictionary)
-        #endif
-        loggedIn = false; nickname = ""; matchingCode = ""; savedNickname = ""; savedMatchingCode = ""; membership = ""; message = "已退出"; roles = []
+        SecItemDelete(query as CFDictionary); loggedIn = false; nickname = ""; matchingCode = ""; savedNickname = ""; savedMatchingCode = ""; membership = ""; message = "已退出"; roles = []
     }
 }
