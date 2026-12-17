@@ -212,7 +212,10 @@ final class CastingServer: ObservableObject {
     }
 
     private func startInternet() {
-        guard internetEnabled, isRunning, MatchingCode.isValid(accessCode), connectionPassword != accessCode, AdmissionCredentials.validPassword(connectionPassword) else { return }
+        guard internetEnabled, isRunning else { return }
+        guard MatchingCode.isValid(accessCode) else { onInternetStatus?("请先在设置保存有效匹配码"); return }
+        guard AdmissionCredentials.validPassword(connectionPassword) else { onInternetStatus?("请先在设置保存连接密码"); return }
+        guard connectionPassword != accessCode else { onInternetStatus?("连接密码不能与匹配码相同"); return }
         if internetListener == nil, let internetPort {
             do {
                 let listener = try NWListener(using: InternetSettings.tlsParameters(code: connectionPassword), on: NWEndpoint.Port(rawValue: internetPort)!)

@@ -141,6 +141,7 @@ final class ScreenStreamer: NSObject, ObservableObject {
         let port = nextAvailablePort()
         let account = CastAccount.shared
         guard account.senderConfigured else { contentError = "请先在设置保存投屏匹配码和昵称"; return }
+        guard AdmissionCredentials.validPassword(connectionPassword) else { contentError = "请先在设置保存连接密码（6–64位）"; return }
         let finalCode = account.savedMatchingCode
         guard sessions.isEmpty, finalCode != connectionPassword else {
             contentError = "请先停止当前投屏，并确认匹配码与连接密码不同"

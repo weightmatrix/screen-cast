@@ -128,24 +128,37 @@ private struct iPadSettingsView: View {
                 AppColorSchemeSettings(appearance: $appearance)
                 Section("语言") { AppLanguagePicker() }
                 RoomPreferences()
-                Section("声音、摄像设备与测试") {
-                    RoomAudioControls(receiver: receiver, senderCamera: settingsCamera, cameraPreviewOnly: true)
-                }
                 if sender {
                     Section("连接密码") {
-                        SecureField("连接密码（6–64位）", text: $passwordDraft)
+                        HStack(spacing: 8) {
+                            if AdmissionCredentials.validPassword(connectionPassword) {
+                                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                                Text("已设置连接密码（共 \(connectionPassword.count) 位）")
+                                    .fontWeight(.medium)
+                            } else {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                Text("未设置连接密码（必填，否则无法开始投屏）")
+                                    .foregroundStyle(.orange)
+                                    .fontWeight(.medium)
+                            }
+                        }
+                        SecureField(AdmissionCredentials.validPassword(connectionPassword) ? "输入新连接密码以修改（6–64位）" : "连接密码（6–64位，必填）", text: $passwordDraft)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        Button("设置连接密码") {
+                        Button(AdmissionCredentials.validPassword(connectionPassword) ? "更新连接密码" : "设置连接密码") {
                             connectionPassword = passwordDraft
                             passwordDraft = ""
                         }
                         .disabled(broadcastActive || !AdmissionCredentials.validPassword(passwordDraft)
                                   || passwordDraft == account.savedMatchingCode)
                         Text(broadcastActive ? "停止广播后可修改连接密码" :
-                                (AdmissionCredentials.validPassword(connectionPassword) ? "已设置密码" : "请先设置密码"))
+                                (passwordDraft == account.savedMatchingCode && !passwordDraft.isEmpty) ? "连接密码不能与匹配码相同" :
+                                (AdmissionCredentials.validPassword(connectionPassword) ? "已设置密码；接收者连接时需填写此密码" : "请先设置密码，否则无法开始投屏"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                Section("声音、摄像设备与测试") {
+                    RoomAudioControls(receiver: receiver, senderCamera: settingsCamera, cameraPreviewOnly: true)
                 }
             }
             .toggleStyle(OrnamentalToggleStyle())

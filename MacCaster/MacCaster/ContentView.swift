@@ -422,8 +422,18 @@ struct AddStreamSheet: View {
                 }.padding(.vertical, 4)
 
                 HStack {
+                    let hasValidPassword = AdmissionCredentials.validPassword(streamer.connectionPassword) && streamer.connectionPassword != account.savedMatchingCode
                     Spacer()
-                    if (selectedApps.isEmpty ? 0 : 1) + selectedWindows.count + selectedDisplays.count > 1 {
+                    if !account.senderConfigured {
+                        Text("请先在设置中登录并保存昵称与匹配码")
+                            .font(.caption).foregroundStyle(.orange)
+                    } else if !hasValidPassword {
+                        Text(AdmissionCredentials.validPassword(streamer.connectionPassword) ? "连接密码不能与匹配码相同，请在设置中修改" : "请先在设置中填写并保存连接密码")
+                            .font(.caption).foregroundStyle(.orange)
+                    } else if !streamer.sessions.isEmpty {
+                        Text("已有投屏正在运行，请先停止当前投屏")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if (selectedApps.isEmpty ? 0 : 1) + selectedWindows.count + selectedDisplays.count > 1 {
                         Text("一个匹配码对应一路投屏，请只选一个来源；多个应用可合并为一路。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -455,7 +465,7 @@ struct AddStreamSheet: View {
                         isPresented = false
                     }
                     .buttonStyle(AppGlassButtonStyle(prominent: true))
-                    .disabled(!account.senderConfigured || !streamer.sessions.isEmpty ||
+                    .disabled(!account.senderConfigured || !hasValidPassword || !streamer.sessions.isEmpty ||
                               (selectedApps.isEmpty ? 0 : 1) + selectedWindows.count + selectedDisplays.count != 1)
                     Button("清除选择") {
                         selected.removeAll()

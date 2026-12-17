@@ -100,17 +100,31 @@ private struct AppearanceSettingsView: View {
                 AppLanguagePicker()
             }
             RoomPreferences()
-            Section("声音、摄像设备与测试") {
-                RoomAudioControls(receiver: activeMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true)
-            }
             Section("连接密码") {
-                SecureField("连接密码（6–64位）", text: $passwordDraft)
-                Button("设置连接密码") {
+                HStack(spacing: 8) {
+                    if AdmissionCredentials.validPassword(streamer.connectionPassword) {
+                        Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                        Text("已设置连接密码（共 \(streamer.connectionPassword.count) 位）")
+                            .fontWeight(.medium)
+                    } else {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("未设置连接密码（必填，否则无法开始投屏）")
+                            .foregroundStyle(.orange)
+                            .fontWeight(.medium)
+                    }
+                }
+                SecureField(AdmissionCredentials.validPassword(streamer.connectionPassword) ? "输入新连接密码以修改（6–64位）" : "连接密码（6–64位，必填）", text: $passwordDraft)
+                Button(AdmissionCredentials.validPassword(streamer.connectionPassword) ? "更新连接密码" : "设置连接密码") {
                     passwordError = !streamer.updateConnectionPassword(passwordDraft)
                     if !passwordError { passwordDraft = "" }
-                }.disabled(!AdmissionCredentials.validPassword(passwordDraft))
-                Text(passwordError ? "密码保存失败，请重试" : AdmissionCredentials.validPassword(streamer.connectionPassword) ? "已设置密码；修改密码会断开当前连接" : "请先设置密码，接收者还须填写申请文字")
+                }.disabled(!AdmissionCredentials.validPassword(passwordDraft) || passwordDraft == CastAccount.shared.savedMatchingCode)
+                Text(passwordError ? "密码保存失败，请重试" :
+                        (passwordDraft == CastAccount.shared.savedMatchingCode && !passwordDraft.isEmpty) ? "连接密码不能与匹配码相同" :
+                        AdmissionCredentials.validPassword(streamer.connectionPassword) ? "修改密码会断开当前连接；接收者还须填写申请文字" : "请先设置密码，接收者还须填写申请文字")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("声音、摄像设备与测试") {
+                RoomAudioControls(receiver: activeMode == "receive", senderCamera: settingsCamera, cameraPreviewOnly: true)
             }
         }
         .formStyle(.grouped)
