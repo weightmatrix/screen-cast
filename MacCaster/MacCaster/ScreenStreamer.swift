@@ -69,6 +69,8 @@ final class ScreenStreamer: NSObject, ObservableObject {
         u.set(lastCode, forKey: "lastCode")
         DiscoveryBroadcaster.shared.start()
         PermissionDiagnostics.logCurrent()
+        // 【诊断·暂存·网页声音】启动即初始化诊断文件与音频硬件基线
+        _ = WebAudioTempDiag.shared
     }
 
     private func recordUsage(for app: SCRunningApplication) {
@@ -568,6 +570,8 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         microphoneActive = permittedMic
         RoomAudioSettings.shared.requestSenderMicrophone(id.uuidString, enabled: permittedMic)
         server.nativeSource.audio.configure(page: sendsPageAudio, microphone: permittedMic)
+        // 【诊断·暂存·网页声音】记录投屏源过滤范围与当前运行中的浏览器进程
+        WebAudioTempDiag.shared.log("采集配置", "restartCapture content=\(contentName) \(Self.diagFilterSummary(f)) sendsPageAudio=\(sendsPageAudio) sendsMic=\(sendsMicrophone) permittedMic=\(permittedMic) runningBrowsers=[\(Self.diagRunningBrowsers())]")
         config.pixelFormat = annotationEngine.isActive ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         encWidth = config.width
         encHeight = config.height
@@ -630,6 +634,8 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         server.nativeSource.audio.useSharedMicrophone(true)
         RoomAudioSettings.shared.requestSenderMicrophone(id.uuidString, enabled: permittedMic)
         server.nativeSource.audio.configure(page: sendsPageAudio, microphone: permittedMic)
+        // 【诊断·暂存·网页声音】记录运行期原声/话筒配置变更
+        WebAudioTempDiag.shared.log("采集配置", "updateAudio content=\(contentName) \(Self.diagFilterSummary(filter)) sendsPageAudio=\(sendsPageAudio) sendsMic=\(sendsMicrophone) permittedMic=\(permittedMic) authStatus=\(permission.rawValue)")
         guard let config = captureConfiguration, let stream else { return }
         config.capturesAudio = sendsPageAudio
         if #available(macOS 15.0, *) { config.captureMicrophone = false }
@@ -663,6 +669,25 @@ final class StreamSession: NSObject, ObservableObject, Identifiable {
         }
         qualityWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    // 【诊断·暂存·网页声音】摘要当前 SCContentFilter 范围及系统在跑浏览器进程
+    private static func diagFilterSummary(_ f: SCContentFilter) -> String {
+        if #available(macOS 15.2, *) {
+            let apps = f.includedApplications.map { "\($0.applicationName)(\($0.bundleIdentifier))" }.joined(separator: ",")
+            let wins = f.includedWindows.map { "\($0.windowID):\($0.owningApplication?.bundleIdentifier ?? "?")" }.joined(separator: ",")
+            return "filterStyle=\(f.style.rawValue) includedApps=[\(apps)] includedWins=[\(wins)]"
+        }
+        return "filterRect=\(f.contentRect)"
+    }
+
+    private static func diagRunningBrowsers() -> String {
+        let browserPrefixes = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "org.mozilla.firefox", "company.thebrowser.Browser", "com.operasoftware.Opera", "com.brave.Browser"]
+        let running = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
+            guard let bid = app.bundleIdentifier, browserPrefixes.contains(where: { bid.hasPrefix($0) }) else { return nil }
+            return "\(app.localizedName ?? bid)(\(bid)\(app.isActive ? ",前台" : ""))"
+        }
+        return running.isEmpty ? "无" : running.joined(separator: ",")
     }
 
     private func reportFPS() {

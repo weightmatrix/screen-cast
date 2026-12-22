@@ -567,6 +567,18 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
     private var remoteLost = 0.0
     private var selectedPath = ""
     private var mediaCounters: [String: Double] = [:]
+    #if os(macOS)
+    // 【诊断·暂存·网页声音】记录对端音频 RTP 采样增量与协商方向
+    private var diagPrevAudioStats: (inPkts: Double, inBytes: Double, energy: Double, emitted: Double, concealed: Double, outPkts: Double, outBytes: Double)?
+    private var diagNegotiatedAudioDir = "pending"
+    private static func extractAudioDirection(_ sdp: String) -> String {
+        guard let audioSection = sdp.components(separatedBy: "\r\nm=").first(where: { $0.hasPrefix("audio ") }) else { return "no-m-audio" }
+        for dir in ["a=sendrecv", "a=recvonly", "a=sendonly", "a=inactive"] where audioSection.contains(dir) {
+            return String(dir.dropFirst(2))
+        }
+        return "unspecified"
+    }
+    #endif
     private var firstFrameWork: DispatchWorkItem?
     private var disconnectedWork: DispatchWorkItem?
     var onConnected: (() -> Void)?
@@ -1156,10 +1168,17 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                 incomingCameraMID = camera?.components(separatedBy: "\r\n")
                     .first { $0.hasPrefix("a=mid:") }.map { String($0.dropFirst(6)) }
             }
-            peer?.setRemoteDescription(RTCSessionDescription(type: offer ? .offer : .answer, sdp: sdp)) { [weak self] error in
+                peer?.setRemoteDescription(RTCSessionDescription(type: offer ? .offer : .answer, sdp: sdp)) { [weak self] error in
                 DispatchQueue.main.async {
                     guard let self, !self.closed else { return }
                     guard error == nil else { self.fail("无法接受视频协商"); return }
+                    #if os(macOS)
+                    if self.sending {
+                        self.diagNegotiatedAudioDir = Self.extractAudioDirection(sdp)
+                        let transDir = self.peer?.transceivers.first(where: { $0.mediaType == .audio })?.direction.rawValue ?? -1
+                        WebAudioTempDiag.shared.log("SDP协商", "peer=\(self.id) remoteType=\(offer ? "offer" : "answer") remoteAudioDir=\(self.diagNegotiatedAudioDir) splitMarker=\(sdp.contains("a=x-touping-audio:split-v1")) localTransDirRaw=\(transDir)")
+                    }
+                    #endif
                     self.remoteSet = true
                     for candidate in self.candidates { self.peer?.add(candidate, completionHandler: { _ in }) }
                     self.candidates.removeAll()
@@ -1363,6 +1382,59 @@ final class NativeVideoPeer: NSObject, RTCPeerConnectionDelegate, RTCVideoRender
                 self.mediaCounters = counters
                 let audioActivity = (inbound: inboundAudio, outbound: outboundAudio)
                 let signals = flowing.isEmpty ? "本次采样无新增可统计数据" : flowing.sorted().joined(separator: "、")
+                #if os(macOS)
+                // 【诊断·暂存·网页声音】每 2 秒汇总 Web↔Mac 双向音频全链路指标写入 诊断.md
+                if self.sending {
+                    let inAudioStat = report.statistics.values.first {
+                        $0.type == "inbound-rtp" && (($0.values["kind"] ?? $0.values["mediaType"]) as? String == "audio")
+                    }?.values
+                    let outAudioStat = report.statistics.values.first {
+                        $0.type == "outbound-rtp" && (($0.values["kind"] ?? $0.values["mediaType"]) as? String == "audio")
+                    }?.values
+                    let inPkts = (inAudioStat?["packetsReceived"] as? NSNumber)?.doubleValue ?? 0
+                    let inBytes = (inAudioStat?["bytesReceived"] as? NSNumber)?.doubleValue ?? 0
+                    let level = (inAudioStat?["audioLevel"] as? NSNumber)?.doubleValue ?? -1
+                    let energy = (inAudioStat?["totalAudioEnergy"] as? NSNumber)?.doubleValue ?? 0
+                    let emitted = (inAudioStat?["jitterBufferEmittedCount"] as? NSNumber)?.doubleValue ?? 0
+                    let concealed = (inAudioStat?["concealedSamples"] as? NSNumber)?.doubleValue ?? 0
+                    let outPkts = (outAudioStat?["packetsSent"] as? NSNumber)?.doubleValue ?? 0
+                    let outBytes = (outAudioStat?["bytesSent"] as? NSNumber)?.doubleValue ?? 0
+                    let prev = self.diagPrevAudioStats
+                    self.diagPrevAudioStats = (inPkts, inBytes, energy, emitted, concealed, outPkts, outBytes)
+                    let dInPkts = prev.map { max(0, inPkts - $0.inPkts) } ?? inPkts
+                    let dInBytes = prev.map { max(0, inBytes - $0.inBytes) } ?? inBytes
+                    let avgBPkt = dInPkts > 0 ? dInBytes / dInPkts : 0
+                    let dEnergy = prev.map { max(0, energy - $0.energy) } ?? energy
+                    let dEmitted = prev.map { max(0, emitted - $0.emitted) } ?? emitted
+                    let dConcealed = prev.map { max(0, concealed - $0.concealed) } ?? concealed
+                    let dOutPkts = prev.map { max(0, outPkts - $0.outPkts) } ?? outPkts
+                    let dOutBytes = prev.map { max(0, outBytes - $0.outBytes) } ?? outBytes
+                    let audioTrans = self.peer?.transceivers.first { $0.mediaType == .audio }
+                    let remTrackEnabled = audioTrans?.receiver.track?.isEnabled ?? false
+                    var curDir = RTCRtpTransceiverDirection.inactive
+                    let curDirRaw = (audioTrans?.currentDirection(&curDir) == true) ? curDir.rawValue : -1
+                    let devSnap = self.audioDevice?.consumeDiagSnapshot() ?? "noAudioDevice"
+                    let vrSnap = VoiceRoom.shared.consumeDiagSnapshot(self.diagnosticID)
+                    let capSnap = self.captureSource?.audio.consumeDiagSnapshot()
+                    let capText = capSnap.map {
+                        "cap(pageEn=\($0.pageEnabled) micEn=\($0.micEnabled) pageBlkΔ=\($0.pageBlocks) pageInPeak=\(String(format: "%.4f", $0.pagePeak)) micBlkΔ=\($0.micBlocks) micInPeak=\(String(format: "%.4f", $0.micPeak)))"
+                    } ?? "cap=nil"
+                    let sdpDir = self.diagNegotiatedAudioDir
+                    let diagPeerID = self.diagnosticID
+                    let shortID = self.id
+                    let routeText = route
+                    DispatchQueue.main.async {
+                        let origin = RoomSession.shared.peerOrigins[diagPeerID] ?? "待识别"
+                        let nick = RoomSession.shared.peerNicknames[diagPeerID] ?? "未握手"
+                        let hostSnap = RoomAudioSettings.shared.consumeHostDiagSnapshot()
+                        WebAudioTempDiag.shared.log("采样",
+                            "peer=\(shortID) origin=\(origin) nick=\(nick) route=\(routeText) sdpAudio=\(sdpDir)(curDir=\(curDirRaw),remTrackEn=\(remTrackEnabled)) | " +
+                            "入向RTP(pktsΔ=\(Int(dInPkts)) bytesΔ=\(Int(dInBytes)) avgB/pkt=\(String(format: "%.1f", avgBPkt)) rtcLevel=\(String(format: "%.4f", level)) energyΔ=\(String(format: "%.5f", dEnergy)) emittedΔ=\(Int(dEmitted)) concealedΔ=\(Int(dConcealed))) | " +
+                            "解码拉取(\(devSnap)) | 混音室(\(vrSnap)) | 本机播放(\(hostSnap)) | " +
+                            "出向采集与RTP(\(capText) outPktsΔ=\(Int(dOutPkts)) outBytesΔ=\(Int(dOutBytes)))")
+                    }
+                }
+                #endif
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.closed else { return }
                     self.routeOptions = availableOptions

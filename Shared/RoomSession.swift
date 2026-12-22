@@ -83,6 +83,13 @@ final class RoomSession: ObservableObject {
             link.ready = true; links[id] = link; peerNicknames[id] = link.nickname
             receiverCanSpeak = links.values.contains { !$0.host && $0.ready }
             VoiceRoom.shared.identify(id, participant: link.participant)
+            #if os(macOS)
+            // 【诊断·暂存·网页声音】记录观看端身份握手与 VoiceRoom 主通道归属
+            if link.host {
+                let rawOrigin = object["origin"] as? String ?? "unknown"
+                WebAudioTempDiag.shared.log("房间握手", "peer=\(id.prefix(8)) origin=\(rawOrigin) nick=\(link.nickname) participant=\(link.participant.prefix(8)) \(VoiceRoom.shared.diagIdentitySummary(id))")
+            }
+            #endif
             if shouldNotify { receiverConnected.send(link.nickname) }
             if link.host { _ = link.send(["kind":"host", "participant":participant, "nickname":link.senderNickname ?? nickname]) }
             return
@@ -200,10 +207,37 @@ final class VoiceRoom {
     private var identities: [String: String] = [:]
     private var cursors: [String: [String: Int]] = [:]
     private var enabled = true
+    #if os(macOS)
+    // 【诊断·暂存·网页声音】统计每个 peer 在 VoiceRoom 的入队与丢弃计数
+    private var diagAppendOk: [String: Int] = [:]
+    private var diagAppendDrop: [String: Int] = [:]
+    private var diagDropReason: [String: String] = [:]
+    func diagIdentitySummary(_ peer: String) -> String {
+        lock.lock(); defer { lock.unlock() }
+        let identity = identities[peer] ?? peer
+        let siblings = identities.filter { $0.value == identity }.keys.sorted().map { String($0.prefix(8)) }
+        return "isPrimary=\(primary(peer)) siblings=[\(siblings.joined(separator: ","))]"
+    }
+    func consumeDiagSnapshot(_ peer: String) -> String {
+        lock.lock(); defer { lock.unlock() }
+        let ok = diagAppendOk.removeValue(forKey: peer) ?? 0
+        let drop = diagAppendDrop.removeValue(forKey: peer) ?? 0
+        let reason = diagDropReason.removeValue(forKey: peer) ?? "none"
+        let identity = identities[peer] ?? peer
+        let siblingCount = identities.values.filter { $0 == identity }.count
+        let src = sources[peer]
+        let samples = src?.samples.count ?? 0
+        let ageMs = src.map { Int((ProcessInfo.processInfo.systemUptime - $0.time) * 1000) } ?? -1
+        return "vrEnabled=\(enabled) isPrimary=\(primary(peer)) sameParticipantPeers=\(siblingCount) appendOkΔ=\(ok) appendDropΔ=\(drop)\(drop > 0 ? "(\(reason))" : "") vrBufSamples=\(samples) vrAgeMs=\(ageMs)"
+    }
+    #endif
     func setEnabled(_ value: Bool) { lock.lock(); enabled = value; if !value { sources.removeAll(); cursors.removeAll() }; lock.unlock() }
     func identify(_ peer: String, participant: String) { lock.lock(); identities[peer] = participant; lock.unlock() }
     func remove(_ peer: String) {
         lock.lock(); sources.removeValue(forKey: peer); identities.removeValue(forKey: peer); cursors.removeValue(forKey: peer)
+        #if os(macOS)
+        diagAppendOk.removeValue(forKey: peer); diagAppendDrop.removeValue(forKey: peer); diagDropReason.removeValue(forKey: peer)
+        #endif
         for key in cursors.keys { cursors[key]?.removeValue(forKey: peer) }; lock.unlock()
     }
     func isPrimary(_ peer: String) -> Bool { lock.lock(); defer { lock.unlock() }; return primary(peer) }
@@ -213,7 +247,16 @@ final class VoiceRoom {
     }
     func append(_ peer: String, pcm: [Int16]) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard enabled, primary(peer), pcm.count <= 8192, sources.count < 32 || sources[peer] != nil else { return false }
+        guard enabled, primary(peer), pcm.count <= 8192, sources.count < 32 || sources[peer] != nil else {
+            #if os(macOS)
+            diagAppendDrop[peer, default: 0] += 1
+            diagDropReason[peer] = !enabled ? "disabled" : !primary(peer) ? "notPrimary" : "limit"
+            #endif
+            return false
+        }
+        #if os(macOS)
+        diagAppendOk[peer, default: 0] += 1
+        #endif
         var source = sources[peer] ?? Source()
         source.samples.append(contentsOf: pcm)
         let drop = max(0, source.samples.count - 9600)

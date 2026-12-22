@@ -18,6 +18,17 @@ final class NativeAudioInput {
     private var pageBase = 0, micBase = 0
     private var pageEnabled = false, micEnabled = false
     private var sharedMicrophone = false
+    #if os(macOS)
+    // 【诊断·暂存·网页声音】统计原声与话筒采集输入块及峰值
+    private var diagPageBlocks = 0, diagMicBlocks = 0
+    private var diagPagePeak: Float = 0, diagMicPeak: Float = 0
+    func consumeDiagSnapshot() -> (pageBlocks: Int, pagePeak: Float, micBlocks: Int, micPeak: Float, pageEnabled: Bool, micEnabled: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        let snap = (diagPageBlocks, diagPagePeak, diagMicBlocks, diagMicPeak, pageEnabled, micEnabled)
+        diagPageBlocks = 0; diagPagePeak = 0; diagMicBlocks = 0; diagMicPeak = 0
+        return snap
+    }
+    #endif
     func useSharedMicrophone(_ value: Bool) { lock.lock(); sharedMicrophone = value; lock.unlock() }
     private let conversion = DispatchQueue(label: "casting.audio.convert")
     private let slots = DispatchSemaphore(value: 2)
@@ -71,6 +82,10 @@ final class NativeAudioInput {
             let peak = converted.reduce(Float(0)) { max($0, abs(Float($1)) / 32768) }
             RoomAudioSettings.shared.measure(peak, input: microphone)
             self.lock.lock(); defer { self.lock.unlock() }
+            #if os(macOS)
+            if microphone { self.diagMicBlocks += 1; self.diagMicPeak = max(self.diagMicPeak, peak) }
+            else { self.diagPageBlocks += 1; self.diagPagePeak = max(self.diagPagePeak, peak) }
+            #endif
             if microphone, self.micEnabled { self.mic.append(contentsOf: converted); let drop = max(0, self.mic.count - 4800); self.mic.removeFirst(drop); self.micBase += drop }
             if !microphone, self.pageEnabled { self.page.append(contentsOf: converted); let drop = max(0, self.page.count - 4800); self.page.removeFirst(drop); self.pageBase += drop }
         }
@@ -149,6 +164,22 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
     private(set) var isRecordingInitialized = false
     private(set) var isPlaying = false
     private(set) var isRecording = false
+    #if os(macOS)
+    // 【诊断·暂存·网页声音】统计 10ms 时钟拉取解码音频与推送采集音频计数及峰值
+    private var diagTickPullCalls = 0, diagTickPullNonZero = 0
+    private var diagTickPullPeak: Float = 0
+    private var diagDeliverCalls = 0
+    private var diagOutLeftPeak: Float = 0, diagOutRightPeak: Float = 0
+    func consumeDiagSnapshot() -> String {
+        state.lock()
+        let pull = diagTickPullCalls, pullNZ = diagTickPullNonZero, pullPeak = diagTickPullPeak
+        let deliver = diagDeliverCalls, leftPeak = diagOutLeftPeak, rightPeak = diagOutRightPeak
+        diagTickPullCalls = 0; diagTickPullNonZero = 0; diagTickPullPeak = 0
+        diagDeliverCalls = 0; diagOutLeftPeak = 0; diagOutRightPeak = 0
+        state.unlock()
+        return "devInit=\(isInitialized) playInit=\(isPlayoutInitialized) playing=\(isPlaying) recording=\(isRecording) tickPullΔ=\(pull) tickNZΔ=\(pullNZ) tickRawPeak=\(String(format: "%.4f", pullPeak)) recDeliverΔ=\(deliver) outLeftPagePeak=\(String(format: "%.4f", leftPeak)) outRightMicPeak=\(String(format: "%.4f", rightPeak))"
+    }
+    #endif
     var deviceInputSampleRate: Double { 48000 }
     var deviceOutputSampleRate: Double { 48000 }
     var inputIOBufferDuration: TimeInterval { 0.01 }
@@ -177,19 +208,48 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
     func terminateDevice() -> Bool {
         queue.sync { timer?.cancel(); timer = nil; engine?.stop(); sourceNode = nil; engine = nil
             input?.remove(consumer: consumer); RoomAudioSettings.shared.microphone.remove(consumer: consumer)
-            if hosting, let roomPeer { DispatchQueue.main.async { RoomAudioSettings.shared.stopHostPlayback(roomPeer) } }
+            if hosting, let roomPeer {
+                #if os(macOS)
+                WebAudioTempDiag.shared.log("设备生命周期", "terminateDevice peer=\(roomPeer.prefix(8)) wasPlaying=\(isPlaying) wasRecording=\(isRecording)")
+                #endif
+                DispatchQueue.main.async { RoomAudioSettings.shared.stopHostPlayback(roomPeer) }
+            }
             if let roomPeer { VoiceRoom.shared.remove(roomPeer) }
             delegate = nil; isInitialized = false; isPlaying = false; isRecording = false
         }; return true
     }
-    func initializePlayout() -> Bool { queue.sync { isPlayoutInitialized = true }; return true }
+    func initializePlayout() -> Bool {
+        queue.sync {
+            isPlayoutInitialized = true
+            #if os(macOS)
+            if hosting, let roomPeer { WebAudioTempDiag.shared.log("设备生命周期", "initializePlayout peer=\(roomPeer.prefix(8))") }
+            #endif
+        }; return true
+    }
     func initializeRecording() -> Bool { queue.sync { isRecordingInitialized = true }; return true }
-    func startRecording() -> Bool { queue.sync { isRecording = true }; return true }
-    func stopRecording() -> Bool { queue.sync { isRecording = false }; return true }
+    func startRecording() -> Bool {
+        queue.sync {
+            isRecording = true
+            #if os(macOS)
+            if hosting, let roomPeer { WebAudioTempDiag.shared.log("设备生命周期", "startRecording peer=\(roomPeer.prefix(8))") }
+            #endif
+        }; return true
+    }
+    func stopRecording() -> Bool {
+        queue.sync {
+            isRecording = false
+            #if os(macOS)
+            if hosting, let roomPeer { WebAudioTempDiag.shared.log("设备生命周期", "stopRecording peer=\(roomPeer.prefix(8))") }
+            #endif
+        }; return true
+    }
     func startPlayout() -> Bool {
         queue.sync {
             if hosting, let roomPeer {
                 isPlaying = true
+                #if os(macOS)
+                WebAudioTempDiag.shared.log("设备生命周期", "startPlayout(host) peer=\(roomPeer.prefix(8))")
+                #endif
                 #if DEBUG
                 if !verificationMuteHardware { DispatchQueue.main.async { RoomAudioSettings.shared.startHostPlayback(roomPeer) } }
                 #else
@@ -264,7 +324,15 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
             catch { PerformanceDisk.shared.write("audio.playback startError=\(error)"); DispatchQueue.main.async { RoomAudioSettings.shared.error = "声音输出启动失败，请刷新设备或选择系统默认" } }
         }; return isPlaying || input != nil
     }
-    func stopPlayout() -> Bool { if hosting, let roomPeer { DispatchQueue.main.async { RoomAudioSettings.shared.stopHostPlayback(roomPeer) } }; queue.sync { isPlaying = false; engine?.stop(); sourceNode = nil; engine = nil }; return true }
+    func stopPlayout() -> Bool {
+        if hosting, let roomPeer {
+            #if os(macOS)
+            WebAudioTempDiag.shared.log("设备生命周期", "stopPlayout(host) peer=\(roomPeer.prefix(8))")
+            #endif
+            DispatchQueue.main.async { RoomAudioSettings.shared.stopHostPlayback(roomPeer) }
+        }
+        queue.sync { isPlaying = false; engine?.stop(); sourceNode = nil; engine = nil }; return true
+    }
     private func tick() {
         guard let delegate else { return }
         var flags = AudioUnitRenderActionFlags(); var timestamp = AudioTimeStamp()
@@ -279,6 +347,15 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
                 return delegate.getPlayoutData(&flags, &timestamp, 0, 480, &list)
             }
             if status == noErr {
+                #if os(macOS)
+                var rawPeak: Float = 0
+                for sample in raw { rawPeak = max(rawPeak, abs(Float(sample)) / 32768) }
+                state.lock()
+                diagTickPullCalls += 1
+                if rawPeak > 0.0001 { diagTickPullNonZero += 1 }
+                diagTickPullPeak = max(diagTickPullPeak, rawPeak)
+                state.unlock()
+                #endif
                 #if DEBUG
                 verificationPlayed += 1; verificationOutputPeak = max(verificationOutputPeak, raw.reduce(Float(0)) { max($0, abs(Float($1)) / 32768) })
                 #endif
@@ -314,6 +391,18 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
                     }
                 }
             }
+            #if os(macOS)
+            var leftPeak: Float = 0, rightPeak: Float = 0
+            for index in 0..<480 {
+                leftPeak = max(leftPeak, abs(Float(pcm[index * 2])) / 32768)
+                rightPeak = max(rightPeak, abs(Float(pcm[index * 2 + 1])) / 32768)
+            }
+            state.lock()
+            diagDeliverCalls += 1
+            diagOutLeftPeak = max(diagOutLeftPeak, leftPeak)
+            diagOutRightPeak = max(diagOutRightPeak, rightPeak)
+            state.unlock()
+            #endif
             #if DEBUG
             verificationRecorded += 1; verificationInputPeak = max(verificationInputPeak, pcm.reduce(Float(0)) { max($0, abs(Float($1)) / 32768) })
             #endif
