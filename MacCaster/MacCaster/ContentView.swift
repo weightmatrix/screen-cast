@@ -106,21 +106,25 @@ private struct BrowserSenderAddresses: View {
     let internet: Bool
     @State private var copied = ""
     var body: some View {
-        HStack(spacing: 12) {
-            TimelineView(.periodic(from: .now, by: 3)) { _ in
-                if let port = server.browserListeningPort,
-                   let ip = CastingServer.localIPs.first(where: BrowserReceiverServer.isLocalAddress) {
-                    address("局域网", InternetSettings.localBrowserAddress(ip: ip, port: port, code: code))
-                } else {
-                    Button {} label: {
-                        Label("复制局域网地址", systemImage: "wifi")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                TimelineView(.periodic(from: .now, by: 3)) { _ in
+                    if let port = server.browserListeningPort,
+                       let ip = CastingServer.localIPs.first(where: BrowserReceiverServer.isLocalAddress) {
+                        address("局域网", InternetSettings.localBrowserAddress(ip: ip, port: port, code: code))
+                    } else {
+                        Button {} label: {
+                            Label("复制局域网地址", systemImage: "wifi")
+                        }
+                        .controlSize(.large)
+                        .disabled(true)
+                        .help(server.browserListeningPort == nil ? "局域网接收服务准备中，请稍候" : "未检测到局域网地址，请连接 Wi-Fi 或有线网络")
                     }
-                    .controlSize(.large)
-                    .disabled(true)
-                    .help(server.browserListeningPort == nil ? "局域网接收服务准备中，请稍候" : "未检测到局域网地址，请连接 Wi-Fi 或有线网络")
                 }
+                if internet { address("公网", InternetSettings.browserAddress(code: code)) }
             }
-            if internet { address("公网", InternetSettings.browserAddress(code: code)) }
+            Text("网页观看者如需开启话筒或摄像发言，请复制「公网」HTTPS 地址（浏览器限制局域网 HTTP 仅支持观看听讲）。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
     private func address(_ title: String, _ value: String) -> some View {

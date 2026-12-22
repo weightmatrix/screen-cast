@@ -111,7 +111,7 @@
       s.reportHistory.push({entry, seconds: Math.floor((performance.now()-s.reportStart)/1000)});
       if (s.reportHistory.length > 24) s.reportHistory.shift();
     }
-    const lines = ['投屏网页连接诊断 • 124', local?'入口 局域网页':'入口 公网页面',
+    const lines = ['投屏网页连接诊断 • 125', local?'入口 局域网页':'入口 公网页面',
       '阶段 ' + phase, 'ICE ' + ice + ' / 收集 ' + s.pc.iceGatheringState,
       '信令阶段 ' + (s.signalStage || '等待信令'),
       'WebSocket 关闭码 ' + (s.wsCloseCode ?? '未收到'),
@@ -132,11 +132,11 @@
     lastReport = lines.join('\n');
 
     const describe=c=>`host=${c.host||0}, srflx=${c.srflx||0}, IPv4=${c.v4}, IPv6=${c.v6}, mDNS=${c.mdns}`;
-    $('diagnostics').textContent=`网页版本：124\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
+    $('diagnostics').textContent=`网页版本：125\n阶段：${s.closed?'已结束':s.connected?(s.picture?'已收到画面':'已直连，等待画面'):s.paired?'配对完成，直连检查':'等待配对'}\n${s.path||'当前媒体路径：等待实际路径统计'}\n先尝试设备直连；失败后仅SVIP投屏者可为该对象启用服务器中转\n观看判断：${viewingDiagnosis(s)}\n最近采样传输：${s.flowing||'等待采样'}\nICE：${s.pc.iceConnectionState} / 收集：${s.pc.iceGatheringState}\n本机候选：${describe(s.localCandidates)}\n对端候选：${describe(s.remoteCandidates)}\nSTUN错误次数：${s.stunErrors}，最近错误码：${s.stunCode||'无'}\n${mediaDescription(s)}`;
   }
   $('copy-diagnostics')?.addEventListener('click', async () => {
     const button = $('copy-diagnostics');
-    const text = lastReport || '投屏网页连接诊断 • 124\n尚未开始连接';
+    const text = lastReport || '投屏网页连接诊断 • 125\n尚未开始连接';
     try {
       if (!navigator.clipboard) throw Error();
       await navigator.clipboard.writeText(text);
@@ -460,6 +460,7 @@
     if(Array.from(password).length<6 || Array.from(password).length>64 || /[\p{Cc}]/u.test(password)) return status('请填写6至64位连接密码');
     if(!application || Array.from(application).length>200 || new TextEncoder().encode(application).length>800) return status('请填写1至200字申请文字');
     if (current) stop(current);
+    window.ToupingRoom?.prime?.();
     void connect({code, verifier:ToupingAuth.verifier(password,code), application,
       nickname:window.ToupingRoom?.nickname?.()||$('nickname').value.trim().slice(0,32)||'访客'}, true);
   });
@@ -757,7 +758,7 @@
     event.preventDefault();
     moveCamera(cameraWindow.offsetLeft+delta[0],cameraWindow.offsetTop+delta[1]);
   };
-  new ResizeObserver(() => {
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
     if (!cameraWindow.hidden && cameraWindow.style.left) moveCamera(cameraWindow.offsetLeft,cameraWindow.offsetTop);
   }).observe($('viewer'));
   window.addEventListener('pagehide',()=>{stopCameraPreview();stop(current);});

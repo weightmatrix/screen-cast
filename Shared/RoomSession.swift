@@ -99,6 +99,14 @@ final class RoomSession: ObservableObject {
             VoiceRoom.shared.identify(id, participant: value.lowercased()); return
         }
         if kind == "notice", !link.host, let text = object["text"] as? String, text.utf8.count <= 500 { error = text; return }
+        #if os(macOS)
+        // 【诊断·暂存·网页声音】接收网页端通过 DataChannel 回传的采集/AudioContext 阶段上报
+        if kind == "diag_audio", link.host, let detail = object["detail"] as? String, detail.utf8.count <= 512 {
+            let safe = String(detail.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(400))
+            WebAudioTempDiag.shared.log("网页端上报", "peer=\(id.prefix(8)) nick=\(link.nickname) \(safe)")
+            return
+        }
+        #endif
         guard kind == "chat", let text = object["text"] as? String,
               let messageID = object["id"] as? String, UUID(uuidString: messageID) != nil,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

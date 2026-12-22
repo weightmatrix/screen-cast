@@ -192,7 +192,16 @@ final class NativeAudioDevice: NSObject, RTCAudioDevice {
         self.input = input; self.roomPeer = roomPeer; self.hosting = hosting; super.init()
         outputObserver = NotificationCenter.default.addObserver(forName: .roomAudioDevicesChanged, object: nil, queue: nil) { [weak self] _ in
             guard let self else { return }
-            self.queue.async { if let engine = self.engine { do { try RoomAudioSettings.applyOutput(engine) } catch { DispatchQueue.main.async { RoomAudioSettings.shared.error = "切换输出失败，请选择系统默认" } } } }
+            self.queue.async {
+                if let engine = self.engine {
+                    do {
+                        try RoomAudioSettings.applyOutput(engine)
+                        if self.isPlaying, !engine.isRunning { try engine.start() }
+                    } catch {
+                        DispatchQueue.main.async { RoomAudioSettings.shared.error = "切换输出失败，请选择系统默认" }
+                    }
+                }
+            }
         }
     }
     deinit { if let outputObserver { NotificationCenter.default.removeObserver(outputObserver) } }

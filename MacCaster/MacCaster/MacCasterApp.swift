@@ -28,8 +28,62 @@ struct MacCasterApp: App {
         if arguments.contains("--verify-native-routes") {
             Task { @MainActor in await NativeRoutesVerification.run() }
         }
+        // 【诊断·暂存·网页声音】后台自跑真实 BrowserReceiverServer + 硬件播放引擎供浏览器联调采数
+        if arguments.contains("--diag-web-audio") {
+            Task { @MainActor in await Self.runWebAudioDiagnosticHarness() }
+        }
         #endif
     }
+
+    #if DEBUG
+    @MainActor private static func runWebAudioDiagnosticHarness() async {
+        _ = WebAudioTempDiag.shared
+        let approvalDelayMs = Int(ProcessInfo.processInfo.environment["TOUPING_DIAG_APPROVAL_MS"] ?? "0") ?? 0
+        let savedOutputUID = UserDefaults.standard.string(forKey: "room.outputDevice")
+        if let overrideOut = ProcessInfo.processInfo.environment["TOUPING_DIAG_OUTPUT_UID"] {
+            RoomAudioSettings.shared.selectOutput(overrideOut)
+        }
+        defer {
+            if ProcessInfo.processInfo.environment["TOUPING_DIAG_OUTPUT_UID"] != nil {
+                if let savedOutputUID { UserDefaults.standard.set(savedOutputUID, forKey: "room.outputDevice") }
+                else { UserDefaults.standard.removeObject(forKey: "room.outputDevice") }
+            }
+        }
+        let source = NativeScreenSource()
+        source.configure(fps: 15, dimension: 640)
+        source.audio.configure(page: true, microphone: false)
+        let lanIPs = CastingServer.localIPs
+        WebAudioTempDiag.shared.log("自采启动", "port=20319 approvalDelayMs=\(approvalDelayMs) lanIPs=\(lanIPs)")
+        let server = BrowserReceiverServer(port: 20319, code: { "61328407" }, addresses: { lanIPs }) {
+            NativeVideoPeer(source: source, internet: false, bitrate: 4_000_000, fps: 15)
+        }
+        server.password = { "Fixture-only-71" }
+        server.requestApproval = { id, app, ip, nick, reply in
+            WebAudioTempDiag.shared.log("自采审批", "收到申请 id=\(id.prefix(8)) nick=\(nick) ip=\(ip) app=\(app) delayMs=\(approvalDelayMs)")
+            if approvalDelayMs > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(approvalDelayMs)) { reply(true) }
+            } else {
+                reply(true)
+            }
+        }
+        server.reserveSlot = { SenderConnectionBudget.reserve($0, internet: false) }
+        server.releaseSlot = { SenderConnectionBudget.release($0) }
+        server.onReady = { ready in NSLog("DiagWebAudioHarness READY=%d lanIPs=%@", ready ? 1 : 0, lanIPs.joined(separator: ",")) }
+        server.start()
+        defer { server.stop() }
+        var pixel: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 640, 360, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixel)
+        guard let pixel else { return }
+        CIContext().render(CIImage(color: CIColor(red: 0.15, green: 0.35, blue: 0.25)).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360)), to: pixel)
+        let durationSec = Double(ProcessInfo.processInfo.environment["TOUPING_DIAG_DURATION_SEC"] ?? "35") ?? 35
+        let start = ProcessInfo.processInfo.systemUptime
+        while ProcessInfo.processInfo.systemUptime - start < durationSec {
+            source.append(pixel)
+            try? await Task.sleep(nanoseconds: 66_666_667)
+        }
+        exit(0)
+    }
+    #endif
 
     var body: some Scene {
         WindowGroup("投屏") {

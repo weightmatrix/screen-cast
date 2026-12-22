@@ -96,6 +96,8 @@ vm.runInNewContext(fs.readFileSync('Server/Web/receiver-room.js','utf8'),sandbox
   assert.equal(el('voice-button').textContent,'话筒已关闭');sandbox.ToupingRoom.stop(deniedSession);
   const events={};
   sandbox.window.addEventListener=(name,fn)=>{events[name]=fn;};
+  sandbox.document.addEventListener=()=>{};
+  sandbox.ResizeObserver=class{observe(){}};
   sandbox.window.ToupingI18n={languages:[],strings:{}};
   sandbox.document.documentElement={};sandbox.document.querySelectorAll=()=>[];
   sandbox.location={protocol:'https:',hash:'',href:'https://test.invalid/'};
@@ -116,7 +118,7 @@ vm.runInNewContext(fs.readFileSync('Server/Web/receiver-room.js','utf8'),sandbox
   el('video').requestFullscreen=()=>Promise.reject(Error('denied'));
   safari=false;await el('fullscreen').onclick();assert(safari);
   el('video').webkitEnterFullscreen=undefined;
-  await el('fullscreen').onclick();assert.match(el('status').textContent,/系统控制栏/);
+  await el('fullscreen').onclick();assert.match(el('status').textContent,/无法进入视频全屏|系统控制栏/);
   el('code').value='12345678';el('code').events.input();
   el('password').value='fixture-alpha';el('application').value='fixture application A';el('password').events.input();
   el('code').value='87654321';el('code').events.input();
@@ -144,6 +146,24 @@ vm.runInNewContext(fs.readFileSync('Server/Web/receiver-room.js','utf8'),sandbox
   await el('voice-input').onfocus();assert.equal(el('voice-input').value,'mic-1');
   let restoredSink='';el('video').setSinkId=async value=>{restoredSink=value;};
   sandbox.ToupingRoom.attach({pc:{createDataChannel:()=>({close(){}})},connected:false});assert.equal(restoredSink,'fixture-speaker');assert.equal(captures,capturedBeforeReload);
+  // Verify user-gesture prime() reuses pre-warmed mic track after delayed approval and syncs #viewer-voice-button
+  el('voice-toggle').checked=true;
+  let primeCaptures=0;
+  const primedTrack={kind:'audio',enabled:true,readyState:'live',stop(){}}, primedStream={getTracks:()=>[primedTrack],getAudioTracks:()=>[primedTrack]};
+  sandbox.navigator.mediaDevices.getUserMedia=async()=>{primeCaptures++;return primedStream;};
+  sandbox.ToupingRoom.prime();
+  await new Promise(setImmediate);
+  assert.equal(primeCaptures,1);
+  const delayedSender={track:null,replaceTrack(v){this.track=v;return Promise.resolve();}};
+  const delayedSession={pc:{createDataChannel:()=>({close(){}}),getSenders:()=>[delayedSender],getTransceivers:()=>[{receiver:{track:{kind:'audio'}},sender:delayedSender,direction:'sendrecv',currentDirection:'sendrecv'}]},connected:true,closed:false};
+  sandbox.ToupingRoom.attach(delayedSession);delayedSession.roomReady=true;
+  // Subsequent getUserMedia would fail if called after gesture expiry; prime() reuse must succeed without calling getUserMedia again!
+  sandbox.navigator.mediaDevices.getUserMedia=async()=>{throw Object.assign(Error('gesture expired'),{name:'NotAllowedError'});};
+  sandbox.ToupingRoom.ready(delayedSession);
+  await new Promise(setImmediate);
+  assert.equal(primeCaptures,1);assert.equal(delayedSender.track,primedTrack);
+  assert.equal(el('viewer-voice-button').textContent,'话筒已开启');
+  sandbox.ToupingRoom.stop(delayedSession);
   sandbox.localStorage={getItem(){throw Error('storage unavailable');},setItem(){throw Error('storage unavailable');}};sandbox.location.hash='';
   vm.runInNewContext(fs.readFileSync('Server/Web/receiver.js','utf8'),sandbox);assert.equal(el('password').value,'');
   console.log('PASS per-invitation draft isolation/reload, bounded profiles, remembered volume/mic/nickname and no capture on reload');

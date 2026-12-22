@@ -9,7 +9,7 @@
   const controlText=(node,text)=>{(node.querySelector?.('.control-label')||node).textContent=t(text);};
   const participant=random(), fallback=read('touping-default-nickname','')||'访客·'+participant.slice(0,4).toUpperCase();
   store('touping-default-nickname',fallback);
-  let active=null, microphone=null, context=null, analyser=null, meter=null, testing=false, generation=0, micAction=0;
+  let active=null, microphone=null, context=null, analyser=null, meter=null, testing=false, generation=0, micAction=0, priming=null;
   el('voice-toggle').checked=read('touping-microphone-enabled','true')==='true';
   el('voice-input').value=read('touping-input-device','');el('voice-output').value=read('touping-output-device','');
   el('nickname').value=read('touping-nickname',fallback);
@@ -19,20 +19,30 @@
   function syncMicrophoneButton() {
     const requested=el('voice-toggle').checked;
     const sending=requested && microphone?.getAudioTracks().some(track=>track.enabled && track.readyState!=='ended' && active?.pc.getSenders().some(sender=>sender.track===track));
-    const button=el('voice-button'), label=sending?'话筒已开启':'话筒已关闭';
-    controlText(button,label);button.setAttribute('aria-label',label);
-    button.setAttribute('title',requested && !sending?'点击取消开启话筒（等待连接或授权）':sending?'点击关闭话筒':'点击开启话筒');
-    button.setAttribute('aria-pressed',String(Boolean(sending)));button.setAttribute('data-active',String(Boolean(sending)));
+    const label=sending?'话筒已开启':requested?'话筒待开启':'话筒已关闭';
+    const title=requested && !sending?'点击取消开启话筒（等待连接或授权）':sending?'点击关闭话筒':'点击开启话筒';
+    for(const id of ['voice-button','viewer-voice-button']) {
+      const button=el(id); if(!button) continue;
+      controlText(button,label);button.setAttribute('aria-label',t(label));
+      button.setAttribute('title',title);
+      button.setAttribute('aria-pressed',String(Boolean(sending)));button.setAttribute('data-active',String(Boolean(sending)));
+    }
     controlText(el('voice-test-button'),testing?'停止测试':'测试话筒');
     el('voice-test-button').setAttribute('aria-pressed',String(testing));el('voice-test-button').setAttribute('data-active',String(testing));
   }
-  const notes=text=>{el('voice-status').textContent=text;syncMicrophoneButton();};
+  const notes=text=>{el('voice-status').textContent=text;const viewerNote=el('viewer-voice-status');if(viewerNote)viewerNote.textContent=text;syncMicrophoneButton();};
   function send(s,packet) {
     if(!s || s.closed || !s.chat || s.chat.readyState!=='open' || s.chat.bufferedAmount>32768) return false;
     const raw=JSON.stringify(packet); if(new TextEncoder().encode(raw).length>4096) return false;
     s.chat.send(raw); return true;
   }
   function hello(s) {send(s,{kind:'hello',participant,nickname:name(),origin:location.protocol==='http:'?'localWeb':'publicWeb'});}
+  // 【诊断·暂存·网页声音】向 Mac 端上报网页侧话筒采集、AudioContext 与轨道挂载阶段
+  function diagWebAudio(s,stage,extra='') {
+    const ua=navigator.userActivation;
+    const detail=`stage=${stage} secure=${Boolean(globalThis.isSecureContext)} gum=${Boolean(navigator.mediaDevices?.getUserMedia)} uaActive=${ua?ua.isActive:'n/a'} uaEver=${ua?ua.hasBeenActive:'n/a'} toggle=${Boolean(el('voice-toggle')?.checked)} ctx=${context?.state||'none'}${extra?' '+extra:''}`;
+    send(s,{kind:'diag_audio',detail:detail.slice(0,360)});
+  }
   function showMessage(s,packet) {
     if(typeof packet.id!=='string' || !/^[a-f0-9-]{36}$/i.test(packet.id) || typeof packet.text!=='string' || !packet.text.trim() || Array.from(packet.text).length>500 || new TextEncoder().encode(packet.text).length>2000 || s.seen.has(packet.id)) return;
     const now=performance.now(); s.arrivals=s.arrivals.filter(x=>now-x<10000); if(s.arrivals.length>=160)return; s.arrivals.push(now);
@@ -66,34 +76,74 @@
       return output?'喇叭设备正被占用或切换中断，请重试。':'话筒被其他应用占用或启动中断，请重试。';
     return output?'切换喇叭失败，请在系统声音设置中选择输出设备。':'无法开启话筒，请检查设备和浏览器权限。';
   }
+  function liveMicStream() {
+    const tracks=microphone?.getAudioTracks?.()||[];
+    return tracks.length>0 && tracks.every(x=>x.enabled && x.readyState!=='ended') ? microphone : null;
+  }
   async function startCapture() {
     const currentGeneration=++generation;
+    let id=el('voice-input').value;
+    diagWebAudio(active,'startCapture:enter',`inputId=${id||'<default>'}`);
     if(!navigator.mediaDevices?.getUserMedia) throw Error('话筒需要浏览器权限和安全地址；请使用HTTPS或原生App。');
-    const id=el('voice-input').value;
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    let stream;
+    try {
+      stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    } catch(err) {
+      if(id && (err?.name==='NotFoundError' || err?.name==='OverconstrainedError')) {
+        id=''; el('voice-input').value=''; store('touping-input-device','');
+        diagWebAudio(active,'startCapture:fallbackDefault',`prevErr=${err?.name}`);
+        stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+      } else throw err;
+    }
     if(currentGeneration!==generation) {stream.getTracks().forEach(x=>x.stop());throw Error('话筒操作已取消');}
     if(microphone) microphone.getTracks().forEach(x=>x.stop()); microphone=stream;
-    if(context) await context.close().catch(()=>{});
-    context=new (window.AudioContext||window.webkitAudioContext)(); analyser=context.createAnalyser(); analyser.fftSize=256;
-    context.createMediaStreamSource(stream).connect(analyser); await context.resume();
-    if(meter)clearInterval(meter);
-    meter=setInterval(()=>{const bytes=new Uint8Array(analyser.fftSize);analyser.getByteTimeDomainData(bytes);const peak=Math.max(...Array.from(bytes,x=>Math.abs(x-128)/128));el('mic-fill').style.height=Math.round(Math.min(1,peak*4)*100)+'%';},100);
-    await devices(); return stream;
+    const t0=stream.getAudioTracks()[0];
+    diagWebAudio(active,'startCapture:gumOk',`trackState=${t0?.readyState} muted=${t0?.muted} enabled=${t0?.enabled}`);
+    if(context) void context.close().catch(()=>{});
+    try {
+      const AudioCtx=window.AudioContext||window.webkitAudioContext;
+      if(AudioCtx) {
+        context=new AudioCtx(); analyser=context.createAnalyser(); analyser.fftSize=256;
+        context.createMediaStreamSource(stream).connect(analyser);
+        void Promise.resolve(context.resume()).catch(()=>{});
+        if(meter)clearInterval(meter);
+        meter=setInterval(()=>{if(!analyser)return;const bytes=new Uint8Array(analyser.fftSize);analyser.getByteTimeDomainData(bytes);const peak=Math.max(...Array.from(bytes,x=>Math.abs(x-128)/128));el('mic-fill').style.height=Math.round(Math.min(1,peak*4)*100)+'%';},100);
+      }
+    } catch(_) {}
+    void Promise.resolve(devices()).catch(()=>{});
+    return stream;
   }
-  async function replaceMic() {
+  function prime() {
+    if(!el('voice-toggle').checked || !navigator.mediaDevices?.getUserMedia || liveMicStream() || priming) return;
+    const action=micAction;
+    priming=startCapture().catch(error=>{
+      diagWebAudio(active,'prime:error',`errName=${error?.name||'Error'} errMsg=${String(error?.message||'').slice(0,80)}`);
+      if(action===micAction){
+        el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();
+        notes(error?.name==='NotAllowedError'?'浏览器未授予话筒权限；连接后可点击“话筒”按钮重新开启。':audioError(error));
+      }
+      return null;
+    }).finally(()=>{priming=null;});
+  }
+  async function replaceMic(forceRecapture=false) {
     const session=active;
     if(!session || session.closed || !session.connected || !session.roomReady) {notes('已选择发送，连接就绪后会请求话筒授权。');return;}
-    const stream=await startCapture(), track=stream.getAudioTracks()[0];
+    if(!forceRecapture && priming) await priming;
+    if(!el('voice-toggle').checked) return;
+    const reused=!forceRecapture && liveMicStream();
+    if(reused) diagWebAudio(session,'replaceMic:reusePrimed');
+    const stream=reused || await startCapture(), track=stream.getAudioTracks()[0];
     if(active!==session || session.closed || stream!==microphone) {track.stop();return;}
     const transceiver=session.pc.getTransceivers().find(x=>x.receiver.track.kind==='audio');
     if(!el('voice-toggle').checked) {track.stop();throw Error('话筒操作已取消');}
     if(!transceiver) {track.stop();throw Error('当前连接没有双向音频，请更新投送端。');}
     await transceiver.sender.replaceTrack(track);
     if(!el('voice-toggle').checked || active!==session || session.closed || stream!==microphone) {track.enabled=false;track.stop();return;}
+    diagWebAudio(session,'replaceMic:attached',`reused=${Boolean(reused)} dir=${transceiver.direction} curDir=${transceiver.currentDirection||'none'} trackState=${track.readyState} muted=${track.muted}`);
     notes('话筒已开启，主控及其他接收者都能听见。');
   }
   function stopCapture() {
-    generation++;
+    generation++; priming=null;
     microphone?.getTracks().forEach(x=>x.stop()); microphone=null;
     if(meter)clearInterval(meter);meter=null; if(context)context.close().catch(()=>{});context=null;analyser=null;
     el('mic-fill').style.height='0%';
@@ -108,11 +158,13 @@
     }
     notes('话筒已关闭。');
   }
-  el('voice-button').onclick=()=>{
+  const toggleVoiceButton=()=>{
     if(el('voice-toggle').checked) {muteMicrophone();return;}
     el('voice-toggle').checked=true;syncMicrophoneButton();
     return el('voice-toggle').onchange();
   };
+  el('voice-button').onclick=toggleVoiceButton;
+  if(el('viewer-voice-button'))el('viewer-voice-button').onclick=toggleVoiceButton;
   el('voice-toggle').onchange=async()=>{
     const action=++micAction;store('touping-microphone-enabled',String(el('voice-toggle').checked));syncMicrophoneButton();
     try {
@@ -127,7 +179,7 @@
     catch(error){testing=false;el('voice-test').checked=false;syncMicrophoneButton();notes(audioError(error));}
   };
   el('voice-test-button').onclick=()=>{el('voice-test').checked=!el('voice-test').checked;return el('voice-test').onchange();};
-  el('voice-input').onchange=async()=>{store('touping-input-device',el('voice-input').value);try{if(el('voice-toggle').checked)await replaceMic();else if(testing)await startCapture();}catch(error){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(audioError(error));}};
+  el('voice-input').onchange=async()=>{store('touping-input-device',el('voice-input').value);try{if(el('voice-toggle').checked)await replaceMic(true);else if(testing)await startCapture();}catch(error){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(audioError(error));}};
   el('voice-input').onfocus=devices;
   el('voice-output').onchange=async()=>{store('touping-output-device',el('voice-output').value);try{if(!el('video').setSinkId)throw Error('请在系统声音设置选择喇叭。');await el('video').setSinkId(el('voice-output').value);}catch(error){notes(audioError(error,true));}};
   el('speaker-test').onclick=async()=>{
@@ -150,13 +202,17 @@
     if(send(active,{kind:'chat',id:random(),text})){active.sent.push(now);el('chat-draft').value='';el('chat-error').textContent='';}else el('chat-error').textContent='聊天室尚未连接，或发送队列已满。';
   };
   function ready(s) {
-    if(active!==s || s.closed || !s.connected || !s.roomReady || s.micStarting || !el('voice-toggle').checked) return;
+    if(active!==s || s.closed || !s.connected || !s.roomReady || s.micStarting || !el('voice-toggle').checked) {
+      if(active===s && s.connected && s.roomReady) diagWebAudio(s,'ready:skipped',`micStarting=${Boolean(s.micStarting)}`);
+      return;
+    }
     if(microphone?.getAudioTracks().some(track=>s.pc.getSenders().some(sender=>sender.track===track))) return;
     s.micStarting=true;const action=micAction;
-    replaceMic().catch(error=>{if(active===s && action===micAction){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(error?.name==='NotAllowedError'?'已连接，请手动点击“话筒”按钮开启发言（浏览器要求手动授权）。':audioError(error));}}).finally(()=>{s.micStarting=false;});
+    diagWebAudio(s,'ready:autoStart');
+    replaceMic().catch(error=>{diagWebAudio(s,'ready:error',`errName=${error?.name||'Error'} errMsg=${String(error?.message||'').slice(0,80)}`);if(active===s && action===micAction){el('voice-toggle').checked=false;syncMicrophoneButton();stopCapture();notes(error?.name==='NotAllowedError'?'已连接，请手动点击“话筒”按钮开启发言（浏览器要求手动授权）。':audioError(error));}}).finally(()=>{s.micStarting=false;});
   }
   globalThis.ToupingRoom={
-    ready, nickname:name,
+    prime, ready, nickname:name,
     attach(s) {
       const output=el('voice-output').value||read('touping-output-device','');
       if(output && el('video').setSinkId)el('video').setSinkId(output).catch(()=>notes('上次喇叭设备不可用，请重新选择或使用系统默认。'));

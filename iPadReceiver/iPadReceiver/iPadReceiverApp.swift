@@ -138,8 +138,8 @@ private struct iPadSettingsView: View {
                             } else {
                                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                                 Text("未设置连接密码（必填，否则无法开始投屏）")
-                                    .foregroundStyle(.orange)
                                     .fontWeight(.medium)
+                                    .foregroundStyle(.orange)
                             }
                         }
                         SecureField(AdmissionCredentials.validPassword(connectionPassword) ? "输入新连接密码以修改（6–64位）" : "连接密码（6–64位，必填）", text: $passwordDraft)

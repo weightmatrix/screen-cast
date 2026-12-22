@@ -117,7 +117,7 @@ struct RoomAudioControls: View {
     @ObservedObject private var audio = RoomAudioSettings.shared
     @ObservedObject private var room = RoomSession.shared
     @State private var input = UserDefaults.standard.string(forKey: "room.inputDevice") ?? ""
-    @State private var output = UserDefaults.standard.string(forKey: "room.outputDevice") ?? ""
+    @State private var output = RoomAudioSettings.shared.outputID
     var receiver = false
     var senderMicrophone: Binding<Bool>? = nil
     var senderCamera: CastCamera? = nil
@@ -161,8 +161,12 @@ struct RoomAudioControls: View {
             Button("刷新设备") { audio.refreshDevices() }
             Text("绿色音量图标表示当前音量。多人语音建议使用耳机，避免扬声器回声。").font(.caption).foregroundStyle(.secondary)
             if !audio.error.isEmpty { Text(audio.error).font(.caption).foregroundStyle(.red) }
-        }.onAppear { audio.beginMetering() }.onDisappear { audio.setTesting(false) }
-            .onCompatibleChange(of: input) { audio.selectInput($0) }.onCompatibleChange(of: output) { audio.selectOutput($0) }
+        }.onAppear { audio.beginMetering(); output = audio.outputID }.onDisappear { audio.setTesting(false) }
+            .onCompatibleChange(of: input) { audio.selectInput($0) }
+            .onCompatibleChange(of: output) { if audio.outputID != $0 { audio.selectOutput($0) } }
+            #if os(macOS)
+            .onCompatibleChange(of: audio.selectedOutputUID) { if output != $0 { output = $0 } }
+            #endif
     }
 }
 

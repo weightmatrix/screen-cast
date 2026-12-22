@@ -45,13 +45,30 @@ final class RoomAudioSettings: ObservableObject {
     private var captureGeneration = UUID()
     private var captureDelegate: MicrophoneSamples?
     var inputID: String { UserDefaults.standard.string(forKey: "room.inputDevice") ?? "" }
+    #if os(macOS)
+    // 输出路由仅在当前运行会话内覆盖，每次启动默认跟随系统输出，避免跨次启动锁死在旧外接显示器
+    private static let outputLock = NSLock()
+    private static var sessionOutputUID = ""
+    fileprivate static var currentOutputUID: String {
+        outputLock.lock(); defer { outputLock.unlock() }; return sessionOutputUID
+    }
+    @Published private(set) var selectedOutputUID = ""
+    private var macDefaultOutputListener: AudioObjectPropertyListenerBlock?
+    private var macDevicesListener: AudioObjectPropertyListenerBlock?
+    var outputID: String { Self.currentOutputUID }
+    #else
     var outputID: String { UserDefaults.standard.string(forKey: "room.outputDevice") ?? "" }
+    #endif
     private init() {
+        #if os(macOS)
+        UserDefaults.standard.removeObject(forKey: "room.outputDevice")
+        #endif
         microphone.configure(page: false, microphone: true)
         if UserDefaults.standard.object(forKey: "room.receiveVoices") != nil { receivesVoices = UserDefaults.standard.bool(forKey: "room.receiveVoices") }
         VoiceRoom.shared.setEnabled(receivesVoices)
         #if os(macOS)
         _ = WebAudioTempDiag.shared
+        installMacOutputRouteMonitors()
         #endif
     }
     func measure(_ level: Float, input: Bool) {
@@ -90,24 +107,14 @@ final class RoomAudioSettings: ObservableObject {
         if microphoneEnabled || testing || !senderMicrophones.isEmpty { updateCapture() }
     }
     func selectOutput(_ id: String) {
+        #if os(macOS)
+        Self.setCurrentOutputUID(id)
+        selectedOutputUID = id
+        rebindOrRecoverHostEngine(reason: "selectOutput:\(id.isEmpty ? "<系统默认>" : id)")
+        #else
         UserDefaults.standard.set(id, forKey: "room.outputDevice")
-        if let hostEngine {
-            do {
-                try Self.applyOutput(hostEngine)
-                #if os(macOS)
-                WebAudioTempDiag.shared.log("路由切换", "selectOutput=\(id.isEmpty ? "<系统默认>" : id) OK \(Self.diagHostOutputSummary(hostEngine))")
-                #endif
-            } catch {
-                self.error = "切换共用语音输出失败，请选择系统默认"
-                #if os(macOS)
-                WebAudioTempDiag.shared.log("路由切换", "selectOutput=\(id.isEmpty ? "<系统默认>" : id) FAIL err=\(error)")
-                #endif
-            }
-        } else {
-            #if os(macOS)
-            WebAudioTempDiag.shared.log("路由切换", "selectOutput=\(id.isEmpty ? "<系统默认>" : id) hostEngine=nil")
-            #endif
-        }
+        if let hostEngine { do { try Self.applyOutput(hostEngine) } catch { self.error = "切换共用语音输出失败，请选择系统默认" } }
+        #endif
         NotificationCenter.default.post(name: .roomAudioDevicesChanged, object: nil)
     }
     func setReceiverMicrophone(_ value: Bool) {
@@ -219,7 +226,7 @@ final class RoomAudioSettings: ObservableObject {
     }
 
     fileprivate static func diagHostOutputSummary(_ engine: AVAudioEngine?) -> String {
-        let prefUID = UserDefaults.standard.string(forKey: "room.outputDevice") ?? ""
+        let prefUID = currentOutputUID
         let outputs = macOutputs()
         let prefMatch = prefUID.isEmpty ? "<系统默认>" : (outputs.first(where: { $0.id == prefUID })?.name ?? "<未在线>")
         let sysDef = diagDefaultOutputDevice()
@@ -241,15 +248,95 @@ final class RoomAudioSettings: ObservableObject {
         let list = macOutputIDs().map { "\($0):\(property($0, selector: kAudioObjectPropertyName))(\(deviceUID($0)))" }
         return list.isEmpty ? "none" : list.joined(separator: " | ")
     }
+
+    private static func setCurrentOutputUID(_ value: String) {
+        outputLock.lock(); sessionOutputUID = value; outputLock.unlock()
+    }
+
+    private static func resetCurrentOutputToSystemDefault(reason: String) {
+        outputLock.lock()
+        let old = sessionOutputUID
+        sessionOutputUID = ""
+        outputLock.unlock()
+        guard !old.isEmpty else { return }
+        WebAudioTempDiag.shared.log("路由自愈", "输出设备自动回退系统默认 old=\(old) reason=\(reason)")
+        DispatchQueue.main.async {
+            if shared.selectedOutputUID != "" { shared.selectedOutputUID = "" }
+        }
+    }
+
+    private func installMacOutputRouteMonitors() {
+        var defAddr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let defBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // 系统默认输出切换（如佩戴/摘下 AirPods）时自动跟随新默认输出
+                if !Self.currentOutputUID.isEmpty {
+                    Self.resetCurrentOutputToSystemDefault(reason: "systemDefaultChanged")
+                }
+                self.refreshDevices()
+                self.rebindOrRecoverHostEngine(reason: "systemDefaultChanged")
+                NotificationCenter.default.post(name: .roomAudioDevicesChanged, object: nil)
+            }
+        }
+        macDefaultOutputListener = defBlock
+        _ = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defAddr, .main, defBlock)
+
+        var listAddr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let listBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshDevices()
+                let chosen = Self.currentOutputUID
+                if !chosen.isEmpty, !self.outputs.contains(where: { $0.id == chosen }) {
+                    Self.resetCurrentOutputToSystemDefault(reason: "deviceDisconnected")
+                }
+                self.rebindOrRecoverHostEngine(reason: "hardwareDevicesChanged")
+                NotificationCenter.default.post(name: .roomAudioDevicesChanged, object: nil)
+            }
+        }
+        macDevicesListener = listBlock
+        _ = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &listAddr, .main, listBlock)
+    }
+
+    private func rebindOrRecoverHostEngine(reason: String) {
+        guard !hostPlaybackUsers.isEmpty else {
+            WebAudioTempDiag.shared.log("路由切换", "reason=\(reason) hostEngine=nil(无在线语音成员)")
+            return
+        }
+        if let engine = hostEngine {
+            do {
+                try Self.applyOutput(engine)
+                if !engine.isRunning { try engine.start() }
+                self.error = ""
+                diagHostLock.lock(); diagLastHostError = ""; diagHostLock.unlock()
+                WebAudioTempDiag.shared.log("路由切换", "reason=\(reason) OK running=\(engine.isRunning) \(Self.diagHostOutputSummary(engine))")
+                return
+            } catch {
+                WebAudioTempDiag.shared.log("播放引擎异常", "reason=\(reason) 原引擎重绑失败将重建 err=\(error)")
+                if let obs = diagEngineConfigObserver { NotificationCenter.default.removeObserver(obs); diagEngineConfigObserver = nil }
+                engine.stop(); hostEngine = nil; hostNode = nil
+            }
+        }
+        buildAndStartHostEngine(trigger: "rebuild:\(reason)")
+    }
     #endif
     func startHostPlayback(_ peer: String) {
         hostPlaybackUsers.insert(peer)
-        guard hostEngine == nil, let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1) else {
+        if let existing = hostEngine {
             #if os(macOS)
-            WebAudioTempDiag.shared.log("播放引擎", "startHostPlayback复用 peer=\(peer.prefix(8)) users=\(hostPlaybackUsers.count) running=\(hostEngine?.isRunning ?? false) \(Self.diagHostOutputSummary(hostEngine))")
+            if !existing.isRunning {
+                rebindOrRecoverHostEngine(reason: "startHostPlaybackFoundStopped:\(peer.prefix(8))")
+            } else {
+                WebAudioTempDiag.shared.log("播放引擎", "startHostPlayback复用 peer=\(peer.prefix(8)) users=\(hostPlaybackUsers.count) running=\(existing.isRunning) \(Self.diagHostOutputSummary(existing))")
+            }
             #endif
             return
         }
+        buildAndStartHostEngine(trigger: "peer:\(peer.prefix(8))")
+    }
+    private func buildAndStartHostEngine(trigger: String) {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1) else { return }
         #if os(iOS)
         do { try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP]); try AVAudioSession.sharedInstance().setActive(true) }
         catch { self.error = "共用语音播放路由不可用"; return }
@@ -275,23 +362,25 @@ final class RoomAudioSettings: ObservableObject {
         }
         engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: format)
         do {
-            try Self.applyOutput(engine); try engine.start(); hostNode = node; hostEngine = engine
+            try Self.applyOutput(engine); try engine.start(); hostNode = node; hostEngine = engine; self.error = ""
             #if os(macOS)
             diagHostLock.lock(); diagLastHostError = ""; diagHostLock.unlock()
             if let old = diagEngineConfigObserver { NotificationCenter.default.removeObserver(old) }
             diagEngineConfigObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
                 guard let self else { return }
                 WebAudioTempDiag.shared.log("播放引擎异常", "收到AVAudioEngineConfigurationChange running=\(engine?.isRunning ?? false) \(Self.diagHostOutputSummary(engine))")
-                _ = self
+                if !self.hostPlaybackUsers.isEmpty, engine?.isRunning != true {
+                    self.rebindOrRecoverHostEngine(reason: "AVAudioEngineConfigurationChange")
+                }
             }
-            WebAudioTempDiag.shared.log("播放引擎", "startHostPlayback新建成功 peer=\(peer.prefix(8)) running=\(engine.isRunning) \(Self.diagHostOutputSummary(engine))")
+            WebAudioTempDiag.shared.log("播放引擎", "startHostPlayback新建成功 trigger=\(trigger) running=\(engine.isRunning) \(Self.diagHostOutputSummary(engine))")
             #endif
         }
         catch {
             self.error = "共用语音播放失败，请检查声音输出设备"
             #if os(macOS)
             diagHostLock.lock(); diagLastHostError = "\(error)"; diagHostLock.unlock()
-            WebAudioTempDiag.shared.log("播放引擎异常", "startHostPlayback失败 peer=\(peer.prefix(8)) err=\(error) \(Self.diagHostOutputSummary(engine))")
+            WebAudioTempDiag.shared.log("播放引擎异常", "startHostPlayback失败 trigger=\(trigger) err=\(error) \(Self.diagHostOutputSummary(engine))")
             #endif
         }
     }
@@ -326,16 +415,28 @@ final class RoomAudioSettings: ObservableObject {
     }
     static func applyOutput(_ engine: AVAudioEngine) throws {
         #if os(macOS)
-        let uid = UserDefaults.standard.string(forKey: "room.outputDevice") ?? ""
-        let device: AudioDeviceID?
+        let uid = currentOutputUID
+        let defaultID = diagDefaultOutputDevice().id
+        let defaultDevice: AudioDeviceID? = defaultID != 0 ? defaultID : nil
+        let targetDevice: AudioDeviceID?
         if uid.isEmpty {
-            var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            var id: AudioDeviceID = 0, size = UInt32(MemoryLayout<AudioDeviceID>.size)
-            device = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr ? id : nil
-        } else { device = macOutputIDs().first { deviceUID($0) == uid } }
-        guard let device, let unit = engine.outputNode.audioUnit else { throw NSError(domain: "RoomAudioOutput", code: 1) }
+            targetDevice = defaultDevice
+        } else if let matched = macOutputIDs().first(where: { deviceUID($0) == uid }) {
+            targetDevice = matched
+        } else {
+            resetCurrentOutputToSystemDefault(reason: "applyOutputOffline:\(uid)")
+            targetDevice = defaultDevice
+        }
+        guard let device = targetDevice, let unit = engine.outputNode.audioUnit else { throw NSError(domain: "RoomAudioOutput", code: 1) }
         var id = device
         let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout.size(ofValue: id)))
+        if status != noErr, let fallback = defaultDevice, fallback != device {
+            resetCurrentOutputToSystemDefault(reason: "applyOutputSetErr:\(status)")
+            var fb = fallback
+            let fbStatus = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &fb, UInt32(MemoryLayout.size(ofValue: fb)))
+            guard fbStatus == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(fbStatus)) }
+            return
+        }
         guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         #endif
     }
@@ -406,7 +507,7 @@ final class WebAudioTempDiag: @unchecked Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
         let ud = UserDefaults.standard
-        let prefOut = ud.string(forKey: "room.outputDevice") ?? ""
+        let prefOut = RoomAudioSettings.currentOutputUID
         let prefIn = ud.string(forKey: "room.inputDevice") ?? ""
         let recvVoices = ud.object(forKey: "room.receiveVoices") as? Bool ?? true
         let pageAudio = ud.object(forKey: "sender.pageAudio") as? Bool ?? true
