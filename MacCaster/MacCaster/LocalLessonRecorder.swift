@@ -382,18 +382,59 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+struct SessionRecordingButton: View {
+    @ObservedObject var recorder: LocalLessonRecorder
+
+    var stateTitle: String {
+        if recorder.isSaving { return "保存中…" }
+        return recorder.isArmed || recorder.isRecording ? "录屏中" : "未录屏"
+    }
+
+    var stateSymbol: String {
+        if recorder.isSaving { return "arrow.down.doc.fill" }
+        return recorder.isArmed || recorder.isRecording ? "record.circle.fill" : "record.circle"
+    }
+
+    var isActive: Bool { recorder.isArmed || recorder.isRecording }
+
+    var body: some View {
+        Button {
+            if recorder.isArmed { recorder.stop() } else { recorder.start() }
+        } label: {
+            Label {
+                Text(stateTitle)
+            } icon: {
+                Image(systemName: stateSymbol)
+                    .foregroundStyle(isActive ? Color.red : Color.secondary)
+            }
+        }
+        .buttonStyle(AppGlassButtonStyle(selected: isActive))
+        .disabled(!recorder.isArmed && recorder.isSaving)
+        .help(recorder.isArmed ? "点击停止录课并保存" : "点击开始录课")
+        .accessibilityLabel(stateTitle)
+        .accessibilityHint(recorder.isArmed ? "点击停止录课" : "点击开始录课")
+    }
+}
+
 struct LocalRecordingControls: View {
     @ObservedObject var recorder: LocalLessonRecorder
+    var showsRecordButton = true
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 AudioActionButton(title: "自动录课", active: recorder.automatic) { recorder.automatic.toggle() }
-                Spacer()
-                AudioActionButton(title: "", active: recorder.isRecording, symbol: recorder.isRecording ? "record.circle.fill" : "record.circle") {
-                    if recorder.isArmed { recorder.stop() } else { recorder.start() }
-                }.disabled(!recorder.isArmed && recorder.isSaving)
-                    .help(recorder.isArmed ? "停止本次录课" : "直接录课")
-                    .accessibilityLabel(recorder.isArmed ? "停止录课" : "直接录课")
+                if showsRecordButton {
+                    Spacer()
+                    AudioActionButton(
+                        title: recorder.isSaving ? "保存中…" : (recorder.isArmed || recorder.isRecording ? "录屏中" : "未录屏"),
+                        active: recorder.isArmed || recorder.isRecording,
+                        symbol: recorder.isArmed || recorder.isRecording ? "record.circle.fill" : "record.circle"
+                    ) {
+                        if recorder.isArmed { recorder.stop() } else { recorder.start() }
+                    }.disabled(!recorder.isArmed && recorder.isSaving)
+                        .help(recorder.isArmed ? "停止本次录课" : "开始录课")
+                        .accessibilityLabel(recorder.isArmed || recorder.isRecording ? "录屏中" : "未录屏")
+                }
             }
             if !recorder.isArmed && recorder.message != "未录课" && recorder.message != "录课已保存" && recorder.message != "已停止录课" {
                 Text(recorder.message).font(.caption).foregroundStyle(.secondary)
@@ -436,12 +477,25 @@ final class RecordingFolderPreferences: ObservableObject {
         return cache
     }
 
+    @MainActor func clearError() { errorMessage = "" }
+
+    @MainActor private static func blockingReason() -> String? {
+        if LocalLessonRecorder.storageInUse {
+            return "当前有录课正在进行或保存，请先停止录课并等待保存完成后再修改目录"
+        }
+        let pending = BaiduDrive.shared.pendingCount
+        if pending > 0 {
+            return "当前未在录课，但旧目录的百度网盘队列中还有 \(pending) 个待传文件（\(BaiduDrive.shared.status)）。请重试上传，或点击下方「清除待传记录」后再修改目录（本地已保存的录像不会删除）"
+        }
+        return nil
+    }
+
     @MainActor func chooseFolder() {
-        guard !LocalLessonRecorder.storageInUse, BaiduDrive.shared.pendingCount == 0 else { errorMessage = "请先停止所有录课，等待保存和网盘待传队列处理完成，再修改目录"; return }
+        if let reason = Self.blockingReason() { errorMessage = reason; return }
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.canCreateDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "保存录课到此处"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard !LocalLessonRecorder.storageInUse, BaiduDrive.shared.pendingCount == 0 else { errorMessage = "仍有录课或网盘待传任务，请处理完成后再选择目录"; return }
+        if let reason = Self.blockingReason() { errorMessage = reason; return }
         let granted = url.startAccessingSecurityScopedResource()
         do {
             _ = try Self.cacheDirectory(in: url)
@@ -459,6 +513,8 @@ final class RecordingFolderPreferences: ObservableObject {
 
 struct RecordingFolderSettings: View {
     @ObservedObject private var preferences = RecordingFolderPreferences.shared
+    @ObservedObject private var drive = BaiduDrive.shared
+    @State private var confirmClearPending = false
     @AppStorage("lesson.quality") private var quality = RecordingQuality.high.rawValue
     @AppStorage("lesson.namePrefix") private var prefix = "录课"
     @AppStorage("lesson.nameYear") private var year = true
@@ -483,7 +539,26 @@ struct RecordingFolderSettings: View {
             Text(preferences.folder?.path ?? "尚未选择录课文件夹").font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             Text("录课中的文件缓存在此目录的tmp子文件夹；保存完成后移到主目录。更换目录前请先停止所有录课并等待保存完成。")
                 .font(.caption).foregroundStyle(.secondary)
-            if !preferences.errorMessage.isEmpty { Text(preferences.errorMessage).font(.caption).foregroundStyle(.red) }
+            if drive.pendingCount > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("旧目录网盘待传队列剩余 \(drive.pendingCount) 个文件（\(drive.status)）")
+                        .font(.caption).foregroundStyle(.orange)
+                    HStack(spacing: 10) {
+                        Button("重试上传") { drive.retryUploads() }
+                        Button("清除待传记录") { confirmClearPending = true }
+                    }
+                }
+            }
+            if !preferences.errorMessage.isEmpty {
+                Text(preferences.errorMessage).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .confirmationDialog("清除待传记录？本地已保存的录像和网盘文件均会保留，清除后即可修改录课文件夹。", isPresented: $confirmClearPending) {
+            Button("清除待传记录", role: .destructive) {
+                drive.clearPendingUploads()
+                if drive.pendingCount == 0 { preferences.clearError() }
+            }
+            Button("取消", role: .cancel) {}
         }
     }
 }

@@ -167,18 +167,29 @@ private struct ViewerCameraStrip: View {
 private struct SessionRow: View {
     @ObservedObject var session: StreamSession
     @ObservedObject var streamer: ScreenStreamer
+    @ObservedObject private var recorder: LocalLessonRecorder
     let onStop: () -> Void
     let onEdit: () -> Void
     @State private var showSettings = false
     @State private var showConnections = false
 
     @State private var controlsCollapsed = false
+
+    init(session: StreamSession, streamer: ScreenStreamer, onStop: @escaping () -> Void, onEdit: @escaping () -> Void) {
+        self.session = session
+        self.streamer = streamer
+        self.recorder = session.recorder
+        self.onStop = onStop
+        self.onEdit = onEdit
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             if controlsCollapsed {
-                HStack {
+                HStack(spacing: 10) {
                     Text(session.contentName).lineLimit(1)
                     Spacer()
+                    SessionRecordingButton(recorder: recorder)
                     Text("\(session.clientCount) 台已连接").font(.caption).foregroundStyle(.secondary)
                     Button("展开") { controlsCollapsed = false }
                     Button(action: onStop) { Image(systemName: "stop.fill").foregroundStyle(.red) }
@@ -244,11 +255,15 @@ private struct SessionRow: View {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { showSettings.toggle() } } label: {
                     Label(showSettings ? "收起投屏设置" : "投屏设置", systemImage: showSettings ? "chevron.up" : "slider.horizontal.3")
                 }.accessibilityValue(showSettings ? "已展开" : "已折叠")
+                SessionRecordingButton(recorder: recorder)
                 Spacer()
                 Button { session.refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
                     .help("刷新画面").accessibilityLabel("刷新画面")
                 Button(action: onEdit) { Label("换源", systemImage: "rectangle.2.swap") }
                 Button(action: onStop) { Label("停止", systemImage: "stop.fill").foregroundStyle(.red.opacity(0.85)) }
+            }
+            if !recorder.isArmed && !recorder.isSaving && recorder.message != "未录课" && recorder.message != "录课已保存" && recorder.message != "已停止录课" {
+                Text(recorder.message).font(.caption).foregroundStyle(.orange)
             }
             if showSettings {
                 Divider()
@@ -294,7 +309,7 @@ private struct SessionRow: View {
             Text(session.internetStatus).font(.caption).foregroundStyle(.secondary)
             ConnectionPrivacyNotice()
             Divider()
-            LocalRecordingControls(recorder: session.recorder)
+            LocalRecordingControls(recorder: session.recorder, showsRecordButton: false)
         }.toggleStyle(OrnamentalToggleStyle())
     }
 
