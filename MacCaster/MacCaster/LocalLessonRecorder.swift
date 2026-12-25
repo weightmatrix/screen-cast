@@ -544,6 +544,7 @@ struct RecordingFolderSettings: View {
                     Text("旧目录网盘待传队列剩余 \(drive.pendingCount) 个文件（\(drive.status)）")
                         .font(.caption).foregroundStyle(.orange)
                     HStack(spacing: 10) {
+                        BaiduUploadProgressButton()
                         Button("重试上传") { drive.retryUploads() }
                         Button("清除待传记录") { confirmClearPending = true }
                     }

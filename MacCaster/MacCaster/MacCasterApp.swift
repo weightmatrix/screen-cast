@@ -270,29 +270,31 @@ struct RootView: View {
     }
 
     private var modeBar: some View {
-            HStack(spacing: 18) {
-                HStack(spacing: 12) {
-                    Button { appMode = "cast" } label: {
-                        Label("投屏", systemImage: "arrow.up.right.video")
-                    }
-                        .buttonStyle(AppGlassButtonStyle(selected: appMode == "cast"))
-                        .accessibilityAddTraits(appMode == "cast" ? .isSelected : [])
-                    Button { appMode = "receive" } label: {
-                        Label("接收", systemImage: "arrow.down.left.video")
-                    }
-                        .buttonStyle(AppGlassButtonStyle(selected: appMode == "receive"))
-                        .accessibilityAddTraits(appMode == "receive" ? .isSelected : [])
+        ZStack {
+            HStack(spacing: 12) {
+                Button { appMode = "cast" } label: {
+                    Label("投屏", systemImage: "arrow.up.right.video")
                 }
-                .labelStyle(.titleAndIcon)
-                .padding(skin == AppSkin.floatingLight ? 5 : 0)
-                .floatingLightSurface(in: Capsule(), enabled: skin == AppSkin.floatingLight)
-                .frame(maxWidth: .infinity)
+                .buttonStyle(AppGlassButtonStyle(selected: appMode == "cast"))
+                .accessibilityAddTraits(appMode == "cast" ? .isSelected : [])
+                Button { appMode = "receive" } label: {
+                    Label("接收", systemImage: "arrow.down.left.video")
+                }
+                .buttonStyle(AppGlassButtonStyle(selected: appMode == "receive"))
+                .accessibilityAddTraits(appMode == "receive" ? .isSelected : [])
             }
-            .overlay(alignment: .trailing) {
+            .labelStyle(.titleAndIcon)
+            .padding(skin == AppSkin.floatingLight ? 5 : 0)
+            .floatingLightSurface(in: Capsule(), enabled: skin == AppSkin.floatingLight)
+
+            HStack(spacing: 10) {
+                Spacer()
+                BaiduUploadProgressButton(compact: true)
                 Button(action: beginAdding) { Label("添加投屏", systemImage: "plus") }
-                    .labelStyle(.iconOnly).buttonStyle(AppGlassButtonStyle(compact: true)).help("添加投屏").padding(.trailing, 24)
+                    .labelStyle(.iconOnly).buttonStyle(AppGlassButtonStyle(compact: true)).help("添加投屏")
             }
-            .padding(.horizontal, 24).padding(.vertical, 10)
+        }
+        .padding(.horizontal, 24).padding(.vertical, 10)
     }
 
     private func beginAdding() {

@@ -35,7 +35,7 @@ final class DriveFixtureProtocol: URLProtocol, @unchecked Sendable {
             let body = requestBody()
             let fields = URLComponents(string: "?" + String(decoding: body, as: UTF8.self))!.queryItems!
             let form = Dictionary(uniqueKeysWithValues: fields.map { ($0.name, $0.value ?? "") })
-            precondition(form["path"] == "/课程/" + Self.name && form["rtype"] == "0")
+            precondition(form["path"] == "/课程/" + Self.name && form["rtype"] == "1")
             precondition(form["size"] == String(4 * 1024 * 1024 + 17))
             result = Self.mode == "conflict" ? ["errno": -8] : ["errno": 0, "uploadid": "fixture-upload", "block_list": [0, 1], "return_type": 1]
                     if Self.mode == "rapid" { result = ["errno": 0, "return_type": 2, "size": 4 * 1024 * 1024 + 17, "path": "/课程/" + Self.name] }
@@ -82,7 +82,13 @@ final class DriveFixtureProtocol: URLProtocol, @unchecked Sendable {
         precondition(FileManager.default.fileExists(atPath: file.path))
         DriveFixtureProtocol.mode = "normal"
         DriveFixtureProtocol.hashes = try BaiduTransport.hashes(file).1
-        try await BaiduTransport.upload(file, directory: "/课程", token: "fixture+token=only")
+        final class SnapshotBox: @unchecked Sendable { var phases: [BaiduTransport.UploadSnapshot.Phase] = []; var maxFraction = 0.0 }
+        let box = SnapshotBox()
+        try await BaiduTransport.upload(file, directory: "/课程", token: "fixture+token=only", onProgress: { snap in
+            box.phases.append(snap.phase)
+            box.maxFraction = max(box.maxFraction, snap.fraction)
+        })
+        precondition(box.phases.contains(.hashing) && box.phases.contains(.uploading) && box.phases.contains(.completed) && box.maxFraction == 1.0)
         precondition(FileManager.default.fileExists(atPath: file.path))
         DriveFixtureProtocol.mode = "rapid"
         try await BaiduTransport.upload(file, directory: "/课程", token: "fixture+token=only")

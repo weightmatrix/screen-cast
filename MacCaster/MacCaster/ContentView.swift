@@ -256,6 +256,7 @@ private struct SessionRow: View {
                     Label(showSettings ? "收起投屏设置" : "投屏设置", systemImage: showSettings ? "chevron.up" : "slider.horizontal.3")
                 }.accessibilityValue(showSettings ? "已展开" : "已折叠")
                 SessionRecordingButton(recorder: recorder)
+                BaiduUploadProgressButton(compact: true)
                 Spacer()
                 Button { session.refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
                     .help("刷新画面").accessibilityLabel("刷新画面")
